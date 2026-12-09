@@ -43,4 +43,13 @@ fn main() {
 
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rustc-link-lib=static=misa77");
+
+    // Re-emit the C++ standard library after static `libmisa77.a` so single-pass
+    // GNU `ld` (e.g. ubuntu-24.04-arm) resolves C++ runtime symbols from libmisa77.a.
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os == "macos" || target_os == "ios" {
+        println!("cargo:rustc-link-lib=c++");
+    } else if target_os != "windows" {
+        println!("cargo:rustc-link-lib=stdc++");
+    }
 }

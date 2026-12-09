@@ -163,7 +163,7 @@ impl PriceTable {
 
     pub(crate) fn set_prior(&mut self) {
         let cmd_time = time_price(CYC_CMD + CYC_FIRST);
-        for c in 0..256usize {
+        for (c, slot) in self.cmd.iter_mut().enumerate() {
             let is_r = c < codebook::FIRST_NEW as usize;
             let lit = usize::from(codebook::COMMAND_PACK[2 * c]);
             let len = usize::from(codebook::COMMAND_PACK[2 * c + 1]) - lit;
@@ -178,7 +178,7 @@ impl PriceTable {
                 } else {
                     0.0
                 };
-            self.cmd[c] = (bits.min(13.0) * f64::from(PRICE_UNIT)) as u32 + cmd_time;
+            *slot = (bits.min(13.0) * f64::from(PRICE_UNIT)) as u32 + cmd_time;
         }
         self.lit.fill(8 * PRICE_UNIT);
         self.o1.fill(8 * PRICE_UNIT);
@@ -192,9 +192,9 @@ impl PriceTable {
         self.sub = false;
         self.merge = time_price(CYC_MERGE);
         self.far = time_price(CYC_FAR);
-        for kind in 0..TK_CNT {
-            for len in 0..=LEN_TAB {
-                self.token_cnt[kind][len] = u32::from((3..=12).contains(&len));
+        for row in &mut self.token_cnt[..TK_CNT] {
+            for (len, slot) in row.iter_mut().enumerate().take(LEN_TAB + 1) {
+                *slot = u32::from((3..=12).contains(&len));
             }
         }
         self.build_splits();
@@ -207,11 +207,11 @@ impl PriceTable {
         let mut lit_cnt = [[0.0f64; 16]; 2];
         let mut len_cnt = [[0.0f64; 33]; 2];
         let mut total = 0.0f64;
-        for c in 0..256usize {
+        for (c, &hist_c) in cc.hist.iter().enumerate() {
             let cls = usize::from(c >= codebook::FIRST_NEW as usize);
             let lit = usize::from(codebook::COMMAND_PACK[2 * c]);
             let len = usize::from(codebook::COMMAND_PACK[2 * c + 1]) - lit;
-            let h = f64::from(cc.hist[c]);
+            let h = f64::from(hist_c);
             class_cnt[cls] += h;
             lit_cnt[cls][lit] += h;
             len_cnt[cls][len] += h;

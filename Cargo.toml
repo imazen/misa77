@@ -6,7 +6,6 @@ rust-version = "1.89"
 description = "Pure Rust lossless misa77 decompression and compression (Light, Heavy, and Entropy formats)"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/imazen/misa77"
-homepage = "https://github.com/imazen/misa77"
 documentation = "https://docs.rs/misa77"
 categories = ["compression", "no-std"]
 keywords = ["misa77", "compression", "decompression", "lz77", "huffman"]

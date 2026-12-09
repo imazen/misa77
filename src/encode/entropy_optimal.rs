@@ -606,8 +606,9 @@ impl StrideProposer {
         if self.log2_of.len() <= cap {
             let old = self.log2_of.len();
             self.log2_of.resize(cap + 1, 0.0);
-            for d in old.max(1)..=cap {
-                self.log2_of[d] = log2_f64(d as f64);
+            let start = old.max(1);
+            for (d, slot) in self.log2_of[start..=cap].iter_mut().enumerate() {
+                *slot = log2_f64((start + d) as f64);
             }
         }
     }
@@ -797,9 +798,9 @@ impl StrideProposer {
                 self.count_bits.resize(len + 1, 0.0);
                 self.count_bits[0] = 0.0;
                 let lf = len as f64;
-                for x in 1..=len {
-                    let xf = x as f64;
-                    self.count_bits[x] = xf * log2_f64(xf / lf);
+                for (x, slot) in self.count_bits[1..=len].iter_mut().enumerate() {
+                    let xf = (x + 1) as f64;
+                    *slot = xf * log2_f64(xf / lf);
                 }
             }
 
