@@ -30,5 +30,6 @@ Initial public release of `misa77`, a pure-Rust lossless implementation of all t
   - Default `simd` + `avx512` features providing runtime-dispatched `#![forbid(unsafe_code)]` AVX2, AVX-512, NEON, and WASM128 kernels via `archmage`/`magetypes` (`#[attune]`, never exposed in public API).
   - Opt-in experimental x86-64 measurement features (`unchecked`, `asm`, `asm-commands`) and `forbid-unsafe` override restoring `#![forbid(unsafe_code)]` even under Cargo feature unification.
 - **Verification & benchmarks:**
-  - Full unit, integration, upstream fixture, malformed-input, exact-buffer boundary, overlap RLE, SUB/DELTA/stored mode, no-alloc, cancellation, and cross-target (`wasm32`, `no_std`) tests.
+  - Full unit, integration, SIMD-tier permutation parity (`AVX-512` / `AVX2` / `NEON` / scalar), upstream fixture, malformed-input, exact-buffer boundary, overlap RLE, SUB/DELTA/stored mode, no-alloc, cancellation, and cross-target (`wasm32`, `no_std`) tests.
+  - CI bidirectional differential parity harness (`tools/parity/`) linking upstream C++ `misa77` v0.9.0 (`8d437fe4`) across all 9 upstream levels (`L1–L6`, `L11–L13`), fast `Heavy`, and 2,300+ mutated-stream checks on Linux x86-64, Linux ARM64, and macOS ARM64.
   - Standalone fair `zenbench` comparison harness and safety-colored Pareto SVG charts under `benchmarks/` (excluded from published `.crate`).

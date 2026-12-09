@@ -1144,3 +1144,83 @@ fn oneshot_helpers_to_vec_and_send_sync() {
         Err(DecompressionError::OutputLimitExceeded)
     );
 }
+
+#[cfg(all(feature = "compress", feature = "simd", feature = "std"))]
+#[test]
+fn simd_tier_permutation_parity_all_modes_and_decoders() {
+    // Exercises every available runtime SIMD dispatch tier (e.g., AVX-512, AVX2,
+    // scalar on x86-64; NEON, scalar on aarch64) and asserts 100% byte-identical
+    // compressed output and 100% byte-identical decoded output across every tier.
+    let mut mixed = Vec::with_capacity(48 * 1024);
+    for row in 0..256usize {
+        for col in 0..64usize {
+            let v = ((row * 3 + col * 5) & 0xFF) as u8;
+            mixed.push(v);
+            mixed.push(v.wrapping_add(1));
+            mixed.push(v.wrapping_mul(3));
+        }
+    }
+    // Append repetitive prose + high-entropy tail to hit matches, SUB, DELTA, and literals.
+    for i in 0..160usize {
+        mixed.extend_from_slice(b"misa77 simd tier parity check 0123456789abcdef\n");
+        if i % 16 == 0 {
+            mixed.push((i * 37) as u8);
+        }
+    }
+    let mut state = 0x5EED_C0DE_1234u64;
+    for _ in 0..4096 {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        mixed.push((state >> 56) as u8);
+    }
+
+    let modes = [
+        CompressionMode::LightFast,
+        CompressionMode::LightSwift,
+        CompressionMode::LightBalanced,
+        CompressionMode::LightKeen,
+        CompressionMode::LightOptimal,
+        CompressionMode::Heavy,
+        CompressionMode::HeavyOptimal,
+        CompressionMode::EntropyFast,
+        CompressionMode::EntropyBalanced,
+        CompressionMode::EntropyOptimal,
+    ];
+
+    let mut baselines: Vec<Vec<u8>> = Vec::with_capacity(modes.len());
+    let mut dec = Decompressor::new();
+    for &mode in &modes {
+        let stream = misa77::compress(&mixed, mode).unwrap();
+        let mut out = vec![0u8; mixed.len()];
+        let outcome = dec.decompress(&stream, &mut out, Unstoppable).unwrap();
+        assert_eq!(outcome.output_written, mixed.len());
+        assert_eq!(out, mixed, "baseline decode failed for {mode:?}");
+        baselines.push(stream);
+    }
+
+    let report = archmage::testing::for_each_token_permutation(
+        archmage::testing::CompileTimePolicy::Warn,
+        |perm| {
+            let mut dec = Decompressor::new();
+            for (&mode, baseline) in modes.iter().zip(baselines.iter()) {
+                let mut comp = Compressor::new().with_mode(mode);
+                let stream = comp.compress_to_vec(&mixed, Unstoppable).unwrap();
+                assert_eq!(
+                    &stream, baseline,
+                    "SIMD tier permutation `{perm}` diverged on encode for {mode:?}"
+                );
+
+                let mut out = vec![0u8; mixed.len()];
+                let outcome = dec.decompress(baseline, &mut out, Unstoppable).unwrap();
+                assert_eq!(outcome.input_consumed, baseline.len());
+                assert_eq!(outcome.output_written, mixed.len());
+                assert_eq!(
+                    out, mixed,
+                    "SIMD tier permutation `{perm}` diverged on decode for {mode:?}"
+                );
+            }
+        },
+    );
+    assert!(report.permutations_run >= 1);
+}

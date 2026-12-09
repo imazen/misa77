@@ -1,0 +1,21 @@
+# Standalone upstream C++ differential parity harness.
+# Detached workspace so plain `cargo test` and published `.crate` packages stay
+# 100% pure Rust with zero C/C++ build dependencies.
+[package]
+name = "misa77-cpp-parity"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+default = ["misa77-forbid-unsafe"]
+misa77-forbid-unsafe = ["misa77/forbid-unsafe"]
+misa77-asm = ["misa77/asm-commands"]
+
+[dependencies]
+misa77 = { path = "../..", default-features = false, features = ["std", "compress", "simd", "avx512"] }
+
+[build-dependencies]
+cc = "1"

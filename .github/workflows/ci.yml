@@ -84,6 +84,46 @@ jobs:
       - name: Test on 32-bit i686
         run: cross test --target i686-unknown-linux-gnu --lib --tests
 
+  parity-cpp:
+    name: Upstream C++ Parity (${{ matrix.os }})
+    if: github.repository_owner == 'imazen'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+          - macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout upstream misa77 v0.9.0 (8d437fe4)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: welcome-to-the-sunny-side/misa77
+          ref: 8d437fe4222ea83d3cccfd14067d209139ceb679
+          path: upstream-cpp
+      - name: Build upstream C++ libmisa77.a
+        run: |
+          cmake -S upstream-cpp -B upstream-cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DMISA77_BUILD_CLI=OFF \
+            -DMISA77_BUILD_TESTS=OFF
+          cmake --build upstream-cpp/build --target misa77 -j
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "tools/parity -> tools/parity/target"
+      - name: Run bidirectional C++<->Rust parity (forbid-unsafe)
+        env:
+          MISA77_CPP_DIR: ${{ github.workspace }}/upstream-cpp
+        run: cargo run --release --manifest-path tools/parity/Cargo.toml
+      - name: Run bidirectional C++<->Rust parity (x86-64 asm-commands)
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          MISA77_CPP_DIR: ${{ github.workspace }}/upstream-cpp
+        run: cargo run --release --manifest-path tools/parity/Cargo.toml --no-default-features --features misa77-asm
+
   clippy:
     name: Clippy
     if: github.repository_owner == 'imazen'

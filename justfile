@@ -75,5 +75,10 @@ package:
     cargo package --list
     cargo package
 
+# Run bidirectional differential parity vs upstream C++ libmisa77.a
+# Requires MISA77_CPP_DIR pointing to upstream misa77 v0.9.0 with built libmisa77.a
+parity-cpp:
+    cargo run --release --manifest-path tools/parity/Cargo.toml
+
 # Full verification suite
 check: fmt clippy test-all-tiers check-features check-wasm check-docs

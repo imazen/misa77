@@ -36,6 +36,7 @@ Thumbs.db
 .workongoing
 .zenbench/
 benchmarks/compare/Cargo.lock
+tools/parity/Cargo.lock
 apidoc/Cargo.lock
 .claude/
 .superwork/
