@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  push:
+    tags: ['v*', '*-v*']
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    if: github.repository_owner == 'imazen'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+          - windows-11-arm
+          - ubuntu-24.04-arm
+    steps:
+      - name: Disable CRLF conversion
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --all-targets
+      - run: cargo test --doc
+
+  test-features:
+    name: Test (no_std, features, wasm32)
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Test no_std zero-alloc (Light + Heavy)
+        run: cargo test --no-default-features
+      - name: Test no_std + alloc (scalar, all formats)
+        run: cargo test --no-default-features --features alloc
+      - name: Test no_std + alloc + compress + simd
+        run: cargo test --no-default-features --features alloc,compress,simd
+      - name: Test std + compress + simd (AVX2, no avx512)
+        run: cargo test --no-default-features --features std,compress,simd
+      - name: Test experimental asm-commands and forbid-unsafe override
+        run: |
+          cargo test --features asm-commands
+          cargo test --features asm-commands,forbid-unsafe
+      - name: Check wasm32-unknown-unknown (no_std, alloc, simd128)
+        run: |
+          cargo check --target wasm32-unknown-unknown --no-default-features
+          cargo check --target wasm32-unknown-unknown --no-default-features --features alloc,compress,simd
+          RUSTFLAGS="-C target-feature=+simd128" cargo check --target wasm32-unknown-unknown --no-default-features --features alloc,compress,simd
+          cargo check --target wasm32-unknown-unknown --features asm-commands,forbid-unsafe
+
+  test-i686:
+    name: Test (i686-unknown-linux-gnu)
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: i686-unknown-linux-gnu
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cross
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Test on 32-bit i686
+        run: cross test --target i686-unknown-linux-gnu --lib --tests
+
+  clippy:
+    name: Clippy
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --no-default-features -- -D warnings
+      - run: cargo clippy --all-targets --no-default-features --features alloc -- -D warnings
+      - run: cargo clippy --all-targets --features asm-commands -- -D warnings
+      - run: cargo clippy --all-targets --features asm-commands,forbid-unsafe -- -D warnings
+
+  fmt:
+    name: Format
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --check
+
+  docs:
+    name: Rustdoc
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --no-default-features
+
+  package:
+    name: Package
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo package
+
+  msrv:
+    name: MSRV (1.89)
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.89"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo check
+      - run: cargo check --no-default-features

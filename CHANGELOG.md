@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to `misa77` are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### QUEUED BREAKING CHANGES
+
+*(None.)*
+
+## [0.1.0] - 2026-12-08
+
+Initial public release of `misa77`, a pure-Rust lossless implementation of all three upstream [misa77](https://github.com/welcome-to-the-sunny-side/misa77) v0.9.0 (`8d437fe4`) stream formats (**Light**, **Heavy**, and **Entropy**), dual-licensed `MIT OR Apache-2.0` with preserved upstream Shreyas Ghildiyal MIT attribution.
+
+### Added
+
+- **One-shot & reusable compression/decompression API:**
+  - Crate-root helpers `misa77::compress(input, mode)` and bomb-safe `misa77::decompress(input, max_output_size)`.
+  - Reusable `Send + Sync` `Decompressor` (auto-dispatching Light, Heavy, and Entropy from the 8-byte header) with `decompress`, `decompress_to_vec`, `with_max_output_size`, `working_memory_bound`, fallible scratch allocation, and `enough::Stop` cooperative cancellation.
+  - Reusable `Send + Sync` `Compressor` with `compress`, `compress_to_vec`, `with_mode`, `with_level(1..=6 | 11..=13)`, `bound`, `compress_bound`, exact-size output buffer support, and `enough::Stop` cancellation.
+  - Header and bound helpers: `parse_header`, `decompressed_size`, `decompressed_buffer_bound`, `compress_bound`, `light_compress_bound`, `heavy_compress_bound`, `entropy_compress_bound`, `StreamHeader`, `StreamFormat`, and `MAX_SRC_SIZE`.
+- **Full misa77 v0.9.0 decoder suite (safe `#![forbid(unsafe_code)]` by default):**
+  - Zero-allocation **Light** (`0x00`) and **Heavy** (`0x01` `codebook_a` / `0x05` `codebook_s`) decoders working even under `--no-default-features` (`no_std`, zero `alloc`, zero proc-macros).
+  - Bounded-scratch (~1 MiB max) **Entropy** (`0x02`) decoder supporting 12-lane Huffman, SUB/DELTA transforms, stored blocks, and small mode, with exact malformed-input refusal and zero panics.
+- **Full misa77 v0.9.0 encoder suite matching upstream ratios (0.00% delta across all 9 levels):**
+  - Light levels 1–5 (`LightFast`, `LightSwift`, `LightBalanced`, `LightKeen`, `LightOptimal`), Heavy fast greedy (`Heavy`) + level 6 (`HeavyOptimal`), and Entropy levels 11–13 (`EntropyFast`, `EntropyBalanced`, `EntropyOptimal`), all verified bidirectionally byte-for-byte against upstream C++ `libmisa77.a`.
+- **Portable SIMD & safety feature tiers:**
+  - Default `simd` + `avx512` features providing runtime-dispatched `#![forbid(unsafe_code)]` AVX2, AVX-512, NEON, and WASM128 kernels via `archmage`/`magetypes` (`#[attune]`, never exposed in public API).
+  - Opt-in experimental x86-64 measurement features (`unchecked`, `asm`, `asm-commands`) and `forbid-unsafe` override restoring `#![forbid(unsafe_code)]` even under Cargo feature unification.
+- **Verification & benchmarks:**
+  - Full unit, integration, upstream fixture, malformed-input, exact-buffer boundary, overlap RLE, SUB/DELTA/stored mode, no-alloc, cancellation, and cross-target (`wasm32`, `no_std`) tests.
+  - Standalone fair `zenbench` comparison harness and safety-colored Pareto SVG charts under `benchmarks/` (excluded from published `.crate`).

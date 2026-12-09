@@ -1,0 +1,79 @@
+# misa77 development recipes
+
+# Run tests with default features (safe Rust, std, compress, simd)
+test:
+    cargo test
+
+# Run tests across all safe and experimental feature tiers
+test-all-tiers:
+    cargo test
+    cargo test --no-default-features
+    cargo test --no-default-features --features simd
+    cargo test --no-default-features --features alloc
+    cargo test --no-default-features --features alloc,compress
+    cargo test --no-default-features --features alloc,compress,simd
+    cargo test --no-default-features --features std,compress,simd
+    cargo test --features unchecked
+    cargo test --features asm
+    cargo test --features asm-commands
+    cargo test --features asm-commands,forbid-unsafe
+
+# Check every supported feature combination (including no_std and wasm32)
+check-features:
+    cargo check --no-default-features
+    cargo check --no-default-features --features alloc
+    cargo check --no-default-features --features std
+    cargo check --no-default-features --features compress
+    cargo check --no-default-features --features alloc,simd
+    cargo check --no-default-features --features std,compress,simd
+    cargo check --no-default-features --features std,compress,avx512
+    cargo check --features unchecked
+    cargo check --features asm
+    cargo check --features asm-commands
+    cargo check --features asm-commands,forbid-unsafe
+
+# Check wasm32-unknown-unknown across minimal and full safe feature sets
+check-wasm:
+    cargo check --target wasm32-unknown-unknown --no-default-features
+    cargo check --target wasm32-unknown-unknown --no-default-features --features alloc
+    cargo check --target wasm32-unknown-unknown --no-default-features --features alloc,compress
+    cargo check --target wasm32-unknown-unknown --no-default-features --features alloc,compress,simd
+    cargo check --target wasm32-unknown-unknown --no-default-features --features std,compress,simd
+    cargo check --target wasm32-unknown-unknown --features asm-commands,forbid-unsafe
+
+# Strict Clippy across default and experimental tiers
+clippy:
+    cargo clippy --all-targets -- -D warnings
+    cargo clippy --all-targets --no-default-features -- -D warnings
+    cargo clippy --all-targets --no-default-features --features alloc -- -D warnings
+    cargo clippy --all-targets --features asm-commands -- -D warnings
+    cargo clippy --all-targets --features asm-commands,forbid-unsafe -- -D warnings
+
+# Format check
+fmt:
+    cargo fmt -- --check
+
+# Format in place
+fmt-fix:
+    cargo fmt
+
+# Rustdoc warning check (default and no-default-features)
+check-docs:
+    RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+    RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --no-default-features
+
+# Regenerate public API snapshots under docs/public-api/
+api-doc:
+    cargo test --manifest-path apidoc/Cargo.toml
+
+# Verify docs/public-api/ matches the live public surface
+api-doc-check:
+    ZEN_API_DOC=check cargo test --manifest-path apidoc/Cargo.toml
+
+# Verify publishable crate tarball
+package:
+    cargo package --list
+    cargo package
+
+# Full verification suite
+check: fmt clippy test-all-tiers check-features check-wasm check-docs

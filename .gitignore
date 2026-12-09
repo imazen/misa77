@@ -1,0 +1,42 @@
+# Rust build artifacts
+target/
+
+# Profiling & coverage
+*.profraw
+*.profdata
+perf.data
+perf.data.old
+flamegraph.svg
+heaptrack.*
+cachegrind.out.*
+callgrind.out.*
+massif.out.*
+
+# C/C++ / oracle artifacts
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.packets
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+*.iml
+
+# Workspace tooling
+.workongoing
+.zenbench/
+benchmarks/compare/Cargo.lock
+apidoc/Cargo.lock
+.claude/
+.superwork/
+__pycache__/

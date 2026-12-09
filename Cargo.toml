@@ -1,0 +1,87 @@
+[package]
+name = "misa77"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Pure Rust lossless misa77 decompression and compression (Light, Heavy, and Entropy formats)"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/imazen/misa77"
+homepage = "https://github.com/imazen/misa77"
+documentation = "https://docs.rs/misa77"
+categories = ["compression", "no-std"]
+keywords = ["misa77", "compression", "decompression", "lz77", "huffman"]
+readme = "README.crates.md"
+exclude = [
+    "/docs/",
+    "/apidoc/",
+    "/assets/",
+    "/benchmarks/",
+    "/benches/",
+    "/tests/",
+    "/examples/",
+    "/fuzz/",
+    "/.github/",
+    "/.gitignore",
+    "/.workongoing",
+    "/.zenbench/",
+    "/.claude/",
+    "/.agents/",
+    "/codecov.yml",
+    "/justfile",
+    "/Cross.toml",
+    "/AGENTS.md",
+    "/CLAUDE.md",
+    "/perf.data",
+    "/perf.data.old",
+    "/flamegraph.svg",
+]
+
+[package.metadata.docs.rs]
+features = ["std", "compress", "simd", "avx512"]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["std", "compress", "simd", "avx512"]
+
+## Standard library integration (implies `alloc` and propagates `std` to optional SIMD crates).
+std = ["alloc", "archmage?/std", "magetypes?/std"]
+
+## Heap allocation support via `alloc`. Enables Entropy decompression and `Compressor`.
+## Without `alloc`, `Decompressor` still decodes Light and Heavy streams with zero heap allocation.
+alloc = ["dep:bytemuck"]
+
+## Pure-Rust compression for Light, Heavy, and Entropy formats (`Compressor`, `CompressionMode`). Implies `alloc`.
+compress = ["alloc"]
+
+## Runtime-dispatched SIMD kernels (AVX2, NEON, WASM128) via `archmage`/`magetypes`.
+## Disable for scalar-only paths and zero proc-macro dependencies.
+simd = ["dep:archmage", "dep:magetypes"]
+
+## Runtime-dispatched AVX-512 (x86-64-v4) SIMD kernels for encoders and decoders.
+## Implies `simd` and forwards to `archmage/avx512` and `magetypes/avx512`.
+avx512 = ["simd", "archmage/avx512", "magetypes/avx512"]
+
+## Experimental measurement-only unchecked fast paths on x86_64 (implies `simd`).
+## Safe Rust (`#![forbid(unsafe_code)]`) is the default.
+unchecked = ["alloc", "simd"]
+
+## Experimental x86_64 naked-asm 12-lane Huffman kernel (implies `unchecked`).
+## Ignored on non-x86_64 targets.
+asm = ["unchecked"]
+
+## Experimental x86_64 naked-asm command-replay kernels (implies `asm`).
+## Ignored on non-x86_64 targets.
+asm-commands = ["asm"]
+
+## Safety override: disables `unchecked`, `asm`, and `asm-commands` and restores
+## `#![forbid(unsafe_code)]` even when enabled through Cargo feature unification.
+forbid-unsafe = []
+
+[dependencies]
+enough = { version = "0.4.5", default-features = false }
+bytemuck = { version = "1.25.2", default-features = false, features = ["extern_crate_alloc"], optional = true }
+archmage = { version = "0.9.33", default-features = false, optional = true }
+magetypes = { version = "0.9.33", default-features = false, optional = true }
+
+[dev-dependencies]
+archmage = { version = "0.9.33", default-features = false, features = ["testable_dispatch"] }

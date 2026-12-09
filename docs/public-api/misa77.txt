@@ -1,0 +1,159 @@
+# misa77 public API — supported surface (default features)
+# (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
+# Encodings: crate-name prefix stripped; auto traits collapse to a
+# count + exceptions; trait impls collapse to one roster line per
+# type (method signatures live at the trait definition); blanket
+# impls omitted; re-export duplicates annotated `[also: path]`.
+# DO NOT EDIT BY HAND — commit regenerated changes with the code.
+#
+# files: misa77.txt 120 lines (supported surface) | misa77.features.txt 0 added (features: alloc,asm,asm-commands,avx512,compress,forbid-unsafe,simd,std,unchecked) | misa77.internal.txt 10 lines (10 hidden + 0 excluded-feature)
+# arch-unique surface: (none — portable on every target)
+
+## summary
+#
+#   pub modules                                 5
+#   pub types (struct/enum/trait/alias)        16
+#   pub consts/statics                         32
+#   free functions                              6
+#   inherent methods                           18
+#   struct fields                               4
+#   enum variants                              48
+#   re-exports                                  3
+#   trait roster entries (type × trait)        46
+#   auto-trait-complete types                   8
+#
+# per-module pub lines:
+#   (root)                           77
+#   compress                         22
+#   decompress                       12
+#   error                            13
+#   header                            8
+
+## items (111 lines)
+
+pub mod misa77
+pub use Stop
+pub use StopReason
+pub use Unstoppable
+pub mod compress
+pub compress::CompressionMode::EntropyBalanced
+pub compress::CompressionMode::EntropyFast
+pub compress::CompressionMode::EntropyOptimal
+pub compress::CompressionMode::Heavy
+pub compress::CompressionMode::HeavyOptimal
+pub compress::CompressionMode::LightBalanced
+pub compress::CompressionMode::LightFast
+pub compress::CompressionMode::LightKeen
+pub compress::CompressionMode::LightOptimal
+pub compress::CompressionMode::LightSwift
+pub const fn compress::CompressionMode::format(self) -> header::StreamFormat [also: (root)]
+pub const fn compress::CompressionMode::from_level(u8) -> core::option::Option<Self> [also: (root)]
+pub const fn compress::CompressionMode::level(self) -> core::option::Option<u8> [also: (root)]
+pub const fn compress::Compressor::bound(&self, usize) -> usize [also: (root)]
+pub fn compress::Compressor::compress(&mut self, &[u8], &mut [u8], impl enough::Stop) -> core::result::Result<usize, error::CompressionError>
+pub const fn compress::Compressor::compress_bound(usize, header::StreamFormat) -> usize [also: (root)]
+pub fn compress::Compressor::compress_to_vec(&mut self, &[u8], impl enough::Stop) -> core::result::Result<alloc::vec::Vec<u8>, error::CompressionError>
+pub const fn compress::Compressor::mode(&self) -> compress::CompressionMode [also: (root)]
+pub fn compress::Compressor::new() -> Self
+pub fn compress::Compressor::with_level(self, u8) -> core::option::Option<Self>
+pub fn compress::Compressor::with_mode(self, compress::CompressionMode) -> Self
+pub mod decompress
+pub decompress::DecompressOutcome::input_consumed: usize
+pub decompress::DecompressOutcome::output_written: usize
+pub fn decompress::Decompressor::decompress(&mut self, &[u8], &mut [u8], impl enough::Stop) -> core::result::Result<decompress::DecompressOutcome, error::DecompressionError>
+pub fn decompress::Decompressor::decompress_to_vec(&mut self, &[u8], impl enough::Stop) -> core::result::Result<alloc::vec::Vec<u8>, error::DecompressionError>
+pub const fn decompress::Decompressor::max_output_size(&self) -> core::option::Option<usize> [also: (root)]
+pub fn decompress::Decompressor::new() -> Self
+pub fn decompress::Decompressor::with_max_output_size(self, core::option::Option<usize>) -> Self
+pub const fn decompress::Decompressor::working_memory_bound() -> usize [also: (root)]
+pub mod error
+pub error::CompressionError::AllocationFailed
+pub error::CompressionError::InputTooLarge
+pub error::CompressionError::InsufficientSpace
+pub error::CompressionError::Stopped(enough::reason::StopReason)
+pub error::DecompressionError::AllocationFailed
+pub error::DecompressionError::BadData
+pub error::DecompressionError::InsufficientSpace
+pub error::DecompressionError::InvalidHeader
+pub error::DecompressionError::OutputLimitExceeded
+pub error::DecompressionError::Stopped(enough::reason::StopReason)
+pub error::DecompressionError::UnsupportedFormat(header::StreamFormat)
+pub mod header
+pub header::StreamFormat::Entropy
+pub header::StreamFormat::Heavy
+pub header::StreamFormat::Light
+pub const fn header::StreamHeader::decompressed_size(&self) -> u64 [also: (root)]
+pub const fn header::StreamHeader::format(&self) -> header::StreamFormat [also: (root)]
+pub const fn header::compress_bound(usize, header::StreamFormat) -> usize
+pub const fn header::decompressed_buffer_bound(usize) -> usize
+pub const fn header::entropy_compress_bound(usize) -> usize
+pub const fn header::heavy_compress_bound(usize) -> usize
+pub const fn header::light_compress_bound(usize) -> usize
+#[non_exhaustive] pub enum CompressionError [also: error]
+pub CompressionError::AllocationFailed
+pub CompressionError::InputTooLarge
+pub CompressionError::InsufficientSpace
+pub CompressionError::Stopped(enough::reason::StopReason)
+#[non_exhaustive] pub enum CompressionMode [also: compress]
+pub CompressionMode::EntropyBalanced
+pub CompressionMode::EntropyFast
+pub CompressionMode::EntropyOptimal
+pub CompressionMode::Heavy
+pub CompressionMode::HeavyOptimal
+pub CompressionMode::LightBalanced
+pub CompressionMode::LightFast
+pub CompressionMode::LightKeen
+pub CompressionMode::LightOptimal
+pub CompressionMode::LightSwift
+#[non_exhaustive] pub enum DecompressionError [also: error]
+pub DecompressionError::AllocationFailed
+pub DecompressionError::BadData
+pub DecompressionError::InsufficientSpace
+pub DecompressionError::InvalidHeader
+pub DecompressionError::OutputLimitExceeded
+pub DecompressionError::Stopped(enough::reason::StopReason)
+pub DecompressionError::UnsupportedFormat(header::StreamFormat)
+#[non_exhaustive] pub enum StreamFormat [also: header]
+pub StreamFormat::Entropy
+pub StreamFormat::Heavy
+pub StreamFormat::Light
+pub struct Compressor [also: compress]
+pub fn compress::Compressor::compress(&mut self, &[u8], &mut [u8], impl enough::Stop) -> core::result::Result<usize, error::CompressionError>
+pub fn compress::Compressor::compress_to_vec(&mut self, &[u8], impl enough::Stop) -> core::result::Result<alloc::vec::Vec<u8>, error::CompressionError>
+pub fn compress::Compressor::new() -> Self
+pub fn compress::Compressor::with_level(self, u8) -> core::option::Option<Self>
+pub fn compress::Compressor::with_mode(self, compress::CompressionMode) -> Self
+#[non_exhaustive] pub struct DecompressOutcome [also: decompress]
+pub DecompressOutcome::input_consumed: usize
+pub DecompressOutcome::output_written: usize
+pub struct Decompressor [also: decompress]
+pub fn decompress::Decompressor::decompress(&mut self, &[u8], &mut [u8], impl enough::Stop) -> core::result::Result<decompress::DecompressOutcome, error::DecompressionError>
+pub fn decompress::Decompressor::decompress_to_vec(&mut self, &[u8], impl enough::Stop) -> core::result::Result<alloc::vec::Vec<u8>, error::DecompressionError>
+pub fn decompress::Decompressor::new() -> Self
+pub fn decompress::Decompressor::with_max_output_size(self, core::option::Option<usize>) -> Self
+#[non_exhaustive] pub struct StreamHeader [also: header]
+pub const MAX_SRC_SIZE: u64 [also: header]
+pub fn compress(&[u8], compress::CompressionMode) -> core::result::Result<alloc::vec::Vec<u8>, error::CompressionError>
+pub const fn compress_bound(usize, header::StreamFormat) -> usize
+pub fn decompress(&[u8], usize) -> core::result::Result<alloc::vec::Vec<u8>, error::DecompressionError>
+pub const fn decompressed_buffer_bound(usize) -> usize
+pub fn decompressed_size(&[u8]) -> core::result::Result<u64, error::DecompressionError> [also: header]
+pub const fn entropy_compress_bound(usize) -> usize
+pub const fn heavy_compress_bound(usize) -> usize
+pub const fn light_compress_bound(usize) -> usize
+pub fn parse_header(&[u8]) -> core::result::Result<header::StreamHeader, error::DecompressionError> [also: header]
+
+## trait impls (8 types)
+
+compress::CompressionMode: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+compress::Compressor: Debug, Default
+decompress::DecompressOutcome: Clone, Copy, Debug, Eq, Hash, PartialEq
+decompress::Decompressor: Debug, Default
+error::CompressionError: Clone, Copy, Debug, Display, Eq, Error, From<enough::reason::StopReason>, PartialEq
+error::DecompressionError: Clone, Copy, Debug, Display, Eq, Error, From<enough::reason::StopReason>, PartialEq
+header::StreamFormat: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
+header::StreamHeader: Clone, Copy, Debug, Eq, Hash, PartialEq
+
+## auto traits
+
+8 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe

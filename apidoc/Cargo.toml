@@ -1,0 +1,14 @@
+# CI-free public-API snapshot runner — the only package depending on
+# zenutils-apidoc. The empty [workspace] table detaches it from the parent
+# package, so plain `cargo test` and CI jobs never compile the apidoc tree.
+# Regenerate via `just api-doc`.
+[package]
+name = "misa77-apidoc"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+zenutils-apidoc = { git = "https://github.com/imazen/zenutils" }
