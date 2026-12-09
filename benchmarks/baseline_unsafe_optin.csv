@@ -1,0 +1,26 @@
+# zenbench-snapshot-v1 evidence_sha256=e5a7f21321715b496016ed240f23be97dc4d91f185a694dde7ae99a201c025f7
+# usage={"compare":["zenbench","compare","<BASELINE>",".zenbench/data/objects/e5a7f21321715b496016ed240f23be97dc4d91f185a694dde7ae99a201c025f7.json.gz"],"compare_exit":{"0":"confirmed non-inferiority","1":"confirmed regression","2":"invalid or inconclusive"},"decode":["zenbench","read",".zenbench/data/objects/e5a7f21321715b496016ed240f23be97dc4d91f185a694dde7ae99a201c025f7.json.gz","--format","json"],"read":["zenbench","read",".zenbench/data/objects/e5a7f21321715b496016ed240f23be97dc4d91f185a694dde7ae99a201c025f7.json.gz","--format","llm"],"syntax":"command argument arrays; replace <BASELINE> with a saved JSON/gzip/reference path; <INPUT> denotes a filesystem path that is not UTF-8"}
+# context={"cpu_class":"capacity1024_l332768K","cpu_set":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],"execution":{"binary_sha256":"1b7fead81f8a95a6fbc8fd587a7a52d571f0b7c2dc85fff3ee49fa55b3a21e12","confidence":0.95,"margin_pct":1.0,"mode":"iterate","scope":null,"workload_id":null},"testbed":{"arch":"x86_64","cpu_model":"AMD Ryzen 9 7900X 12-Core Processor","logical_cores":24,"os":"linux","physical_cores":12}}
+group,benchmark,mean_ns,mad_ns,n,scope,unreliable,mode,baseline,change_pct,lo_pct,hi_pct,verdict
+dec_entropy_image_planes,cpp_L11_oneshot,896389.0407738093,3732.763199999963,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_image_planes,cpp_L12_oneshot,791525.9613095237,1479.1052999999752,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_image_planes,cpp_L13_oneshot,733000.4178571431,1813.3786500000247,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_image_planes,misa77_L11_oneshot,1006510.0781250001,5871.837299999999,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_image_planes,misa77_L11_reused,921109.4733630953,2794.6612874999505,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_image_planes,misa77_L12_oneshot,924347.7998511904,3591.5984999999996,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_image_planes,misa77_L12_reused,906219.0767857142,3644.672049999934,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_image_planes,misa77_L13_oneshot,929304.7650297618,4715.197500000025,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_image_planes,misa77_L13_reused,842587.1305059524,2011.6764000000246,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_silesia,cpp_L11_oneshot,495389.7027688977,2252.0687211538434,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_silesia,cpp_L12_oneshot,458434.94394272397,1758.5346692307558,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_silesia,cpp_L13_oneshot,466693.64833624713,1582.456047552383,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_silesia,misa77_L11_oneshot,500572.5406268731,3032.3317132866955,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_silesia,misa77_L11_reused,486688.0769630371,2255.044103846148,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_silesia,misa77_L12_oneshot,525247.7888594738,4811.307859615377,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_silesia,misa77_L12_reused,498196.536476024,2656.462805769244,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_silesia,misa77_L13_oneshot,474273.3724821012,2771.944040384636,40,within_process,false,iterate,,,,,unconfirmed
+dec_entropy_silesia,misa77_L13_reused,473236.7291275391,1957.4223365384098,40,within_process,false,iterate,,,,,unconfirmed
+dec_light_image_planes,lz4_flex_unsafe-rust,2290041.8749999986,4828.086899999999,40,within_process,false,iterate,,,,,unconfirmed
+dec_light_silesia,lz4_flex_unsafe-rust,520175.406000666,1116.414647727257,40,within_process,false,iterate,,,,,unconfirmed
+enc_fast_image_planes,lz4_flex_unsafe-rust_reused,2617193.7333333334,9826.6728,30,within_process,false,iterate,,,,,unconfirmed
+enc_fast_silesia,lz4_flex_unsafe-rust_reused,2516498.883333333,5889.6285,30,within_process,false,iterate,,,,,unconfirmed

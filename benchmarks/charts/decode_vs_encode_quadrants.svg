@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 520" width="100%" role="img" aria-label="Decode vs Encode Asymmetry — Operating Regimes (Size % Annotated)">
+<defs>
+  <style>
+    .bg { fill: #ffffff; }
+    .panel { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1; }
+    .grid { stroke: #e2e8f0; stroke-width: 1; }
+    .axis { stroke: #64748b; stroke-width: 1.25; }
+    .title { font: 700 18px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #0f172a; }
+    .subtitle { font: 400 12.2px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #475569; }
+    .panel-title { font: 700 13.5px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #0f172a; }
+    .panel-sub { font: 600 11px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #475569; }
+    .tick { font: 400 11px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #475569; font-variant-numeric: tabular-nums; }
+    .ax-lbl { font: 600 11.5px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #334155; }
+    .pt-lbl { font: 600 10.5px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-variant-numeric: tabular-nums; }
+    .quad-lbl { font: 600 10px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #64748b; }
+    .callout { font: 600 10.5px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+    .bar-lbl { font: 500 11.2px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #1e293b; }
+    .bar-val { font: 700 10.8px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #0f172a; font-variant-numeric: tabular-nums; }
+    .bar-meta { font: 400 10px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #64748b; font-variant-numeric: tabular-nums; }
+    .legend { font: 500 11.2px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #1e293b; }
+    .footer { font: 400 10.5px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #64748b; }
+  </style>
+</defs>
+<rect class="bg" width="1160" height="520" rx="10"/>
+<text class="title" x="24" y="30">Decode vs Encode Asymmetry — Operating Regimes (Size % Annotated)</text>
+<text class="subtitle" x="24" y="49">Higher = faster decode · Further right = faster encode (log scale) · Label shows level and compressed size (% of raw, smaller is tighter)</text>
+<rect x="24.0" y="62.5" width="11" height="11" rx="2.5" fill="#059669"/>
+<text class="legend" x="40.0" y="72.0">forbid-unsafe (Rust safe)</text>
+<rect x="210.5" y="62.5" width="11" height="11" rx="2.5" fill="#D97706"/>
+<text class="legend" x="226.5" y="72.0">unsafe-rust (lz4_flex ptrs)</text>
+<rect x="410.0" y="62.5" width="11" height="11" rx="2.5" fill="#2563EB"/>
+<text class="legend" x="426.0" y="72.0">C (zstd 1.6)</text>
+<rect x="512.0" y="62.5" width="11" height="11" rx="2.5" fill="#DC2626"/>
+<text class="legend" x="528.0" y="72.0">C++/asm (libmisa77)</text>
+<text class="panel-title" x="74.0" y="102.0">Silesia Corpus (2.0 MiB)</text>
+<rect class="panel" x="74.0" y="112.0" width="482.0" height="332.0" rx="6"/>
+<rect x="75.0" y="113.0" width="295.1" height="220.3" fill="#10b981" fill-opacity="0.06"/>
+<rect x="370.1" y="333.3" width="184.9" height="109.7" fill="#2563eb" fill-opacity="0.05"/>
+<line class="grid" x1="100.1" y1="112.0" x2="100.1" y2="444.0"/>
+<text class="tick" x="100.1" y="460.0" text-anchor="middle">3</text>
+<line class="grid" x1="177.5" y1="112.0" x2="177.5" y2="444.0"/>
+<text class="tick" x="177.5" y="460.0" text-anchor="middle">10</text>
+<line class="grid" x1="248.1" y1="112.0" x2="248.1" y2="444.0"/>
+<text class="tick" x="248.1" y="460.0" text-anchor="middle">30</text>
+<line class="grid" x1="325.6" y1="112.0" x2="325.6" y2="444.0"/>
+<text class="tick" x="325.6" y="460.0" text-anchor="middle">100</text>
+<line class="grid" x1="396.2" y1="112.0" x2="396.2" y2="444.0"/>
+<text class="tick" x="396.2" y="460.0" text-anchor="middle">300</text>
+<line class="grid" x1="473.6" y1="112.0" x2="473.6" y2="444.0"/>
+<text class="tick" x="473.6" y="460.0" text-anchor="middle">1000</text>
+<line class="grid" x1="544.3" y1="112.0" x2="544.3" y2="444.0"/>
+<text class="tick" x="544.3" y="460.0" text-anchor="middle">3000</text>
+<line class="grid" x1="74.0" y1="444.0" x2="556.0" y2="444.0"/>
+<text class="tick" x="66.0" y="448.0" text-anchor="end">0</text>
+<line class="grid" x1="74.0" y1="365.0" x2="556.0" y2="365.0"/>
+<text class="tick" x="66.0" y="369.0" text-anchor="end">5</text>
+<line class="grid" x1="74.0" y1="285.9" x2="556.0" y2="285.9"/>
+<text class="tick" x="66.0" y="289.9" text-anchor="end">10</text>
+<line class="grid" x1="74.0" y1="206.9" x2="556.0" y2="206.9"/>
+<text class="tick" x="66.0" y="210.9" text-anchor="end">15</text>
+<line class="grid" x1="74.0" y1="127.8" x2="556.0" y2="127.8"/>
+<text class="tick" x="66.0" y="131.8" text-anchor="end">20</text>
+<line x1="370.1" y1="112.0" x2="370.1" y2="444.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,4"/>
+<line x1="74.0" y1="333.3" x2="556.0" y2="333.3" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,4"/>
+<text class="quad-lbl" x="82.0" y="128.0">READ-HEAVY (fast dec, slow enc)</text>
+<text class="quad-lbl" x="548.0" y="128.0" text-anchor="end">IDEAL (fast dec + fast enc)</text>
+<text class="quad-lbl" x="82.0" y="436.0">ARCHIVAL</text>
+<text class="quad-lbl" x="548.0" y="436.0" text-anchor="end">WRITE-HEAVY (fast enc, modest dec)</text>
+<text class="ax-lbl" x="315.0" y="480.0" text-anchor="middle">Encode Throughput (MB/s, log scale) →</text>
+<text class="ax-lbl" transform="translate(36.0,278.0) rotate(-90)" text-anchor="middle">Decode Throughput (GB/s) ↑</text>
+<circle cx="426.8" cy="234.0" r="5.4" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.5"/>
+<text class="pt-lbl" x="435.8" y="228.0" fill="#059669" text-anchor="start">L1 · 51%</text>
+<circle cx="404.6" cy="237.0" r="5.4" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.5"/>
+<text class="pt-lbl" x="395.6" y="252.0" fill="#059669" text-anchor="end">L2 · 48%</text>
+<circle cx="358.7" cy="209.6" r="5.4" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.5"/>
+<text class="pt-lbl" x="367.7" y="202.6" fill="#059669" text-anchor="start">L3 · 46%</text>
+<circle cx="226.8" cy="240.9" r="5.4" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.5"/>
+<text class="pt-lbl" x="235.8" y="244.9" fill="#059669" text-anchor="start">L5 · 41%</text>
+<circle cx="125.1" cy="294.3" r="5.4" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.5"/>
+<text class="pt-lbl" x="134.1" y="298.3" fill="#059669" text-anchor="start">L6 · 38%</text>
+<circle cx="304.3" cy="376.6" r="5.4" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.5"/>
+<text class="pt-lbl" x="313.3" y="369.6" fill="#059669" text-anchor="start">L11 · 34%</text>
+<circle cx="101.6" cy="371.1" r="5.4" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.5"/>
+<text class="pt-lbl" x="110.6" y="375.1" fill="#059669" text-anchor="start">L13 · 32%</text>
+<circle cx="355.7" cy="144.9" r="4.6" fill="#ffffff" stroke="#DC2626" stroke-opacity="1.0" stroke-width="2.1"/>
+<text class="pt-lbl" x="364.7" y="148.9" fill="#DC2626" text-anchor="start">C++ L3 · 46%</text>
+<circle cx="433.7" cy="186.0" r="4.6" fill="#ffffff" stroke="#DC2626" stroke-opacity="1.0" stroke-width="2.1"/>
+<circle cx="122.9" cy="258.2" r="4.6" fill="#ffffff" stroke="#DC2626" stroke-opacity="1.0" stroke-width="2.1"/>
+<polygon points="466.3,358.6 472.5,364.8 466.3,371.0 460.1,364.8" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.4"/>
+<polygon points="476.2,352.9 482.0,358.7 476.2,364.5 470.4,358.7" fill="#ffffff" stroke="#D97706" stroke-opacity="1.0" stroke-width="2.2"/>
+<text class="pt-lbl" x="467.2" y="348.7" fill="#D97706" text-anchor="end">lz4 · 51%</text>
+<rect x="459.5" y="379.8" width="9.0" height="9.0" rx="1.5" fill="#2563EB" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.4"/>
+<text class="pt-lbl" x="473.0" y="388.3" fill="#2563EB" text-anchor="start">zstd L-3 · 49%</text>
+<rect x="444.0" y="398.3" width="9.0" height="9.0" rx="1.5" fill="#2563EB" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.4"/>
+<text class="pt-lbl" x="448.5" y="420.8" fill="#2563EB" text-anchor="middle">zstd L1 · 39%</text>
+<rect x="353.7" y="400.5" width="9.0" height="9.0" rx="1.5" fill="#2563EB" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.4"/>
+<text class="pt-lbl" x="349.2" y="420.0" fill="#2563EB" text-anchor="end">zstd L6 · 34%</text>
+<rect x="146.4" y="406.1" width="9.0" height="9.0" rx="1.5" fill="#2563EB" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.4"/>
+<text class="pt-lbl" x="159.9" y="424.6" fill="#2563EB" text-anchor="start">zstd L19 · 31%</text>
+<text class="panel-title" x="648.0" y="102.0">Real Image Planes (6.14 MB)</text>
+<rect class="panel" x="648.0" y="112.0" width="482.0" height="332.0" rx="6"/>
+<rect x="649.0" y="113.0" width="295.1" height="234.2" fill="#10b981" fill-opacity="0.06"/>
+<rect x="944.1" y="347.2" width="184.9" height="95.8" fill="#2563eb" fill-opacity="0.05"/>
+<line class="grid" x1="674.1" y1="112.0" x2="674.1" y2="444.0"/>
+<text class="tick" x="674.1" y="460.0" text-anchor="middle">3</text>
+<line class="grid" x1="751.5" y1="112.0" x2="751.5" y2="444.0"/>
+<text class="tick" x="751.5" y="460.0" text-anchor="middle">10</text>
+<line class="grid" x1="822.1" y1="112.0" x2="822.1" y2="444.0"/>
+<text class="tick" x="822.1" y="460.0" text-anchor="middle">30</text>
+<line class="grid" x1="899.6" y1="112.0" x2="899.6" y2="444.0"/>
+<text class="tick" x="899.6" y="460.0" text-anchor="middle">100</text>
+<line class="grid" x1="970.2" y1="112.0" x2="970.2" y2="444.0"/>
+<text class="tick" x="970.2" y="460.0" text-anchor="middle">300</text>
+<line class="grid" x1="1047.6" y1="112.0" x2="1047.6" y2="444.0"/>
+<text class="tick" x="1047.6" y="460.0" text-anchor="middle">1000</text>
+<line class="grid" x1="1118.3" y1="112.0" x2="1118.3" y2="444.0"/>
+<text class="tick" x="1118.3" y="460.0" text-anchor="middle">3000</text>
+<line class="grid" x1="648.0" y1="444.0" x2="1130.0" y2="444.0"/>
+<text class="tick" x="640.0" y="448.0" text-anchor="end">0</text>
+<line class="grid" x1="648.0" y1="361.0" x2="1130.0" y2="361.0"/>
+<text class="tick" x="640.0" y="365.0" text-anchor="end">6</text>
+<line class="grid" x1="648.0" y1="278.0" x2="1130.0" y2="278.0"/>
+<text class="tick" x="640.0" y="282.0" text-anchor="end">12</text>
+<line class="grid" x1="648.0" y1="195.0" x2="1130.0" y2="195.0"/>
+<text class="tick" x="640.0" y="199.0" text-anchor="end">18</text>
+<line class="grid" x1="648.0" y1="112.0" x2="1130.0" y2="112.0"/>
+<text class="tick" x="640.0" y="116.0" text-anchor="end">24</text>
+<line x1="944.1" y1="112.0" x2="944.1" y2="444.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,4"/>
+<line x1="648.0" y1="347.2" x2="1130.0" y2="347.2" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,4"/>
+<text class="quad-lbl" x="656.0" y="128.0">READ-HEAVY (fast dec, slow enc)</text>
+<text class="quad-lbl" x="1122.0" y="128.0" text-anchor="end">IDEAL (fast dec + fast enc)</text>
+<text class="quad-lbl" x="656.0" y="436.0">ARCHIVAL</text>
+<text class="quad-lbl" x="1122.0" y="436.0" text-anchor="end">WRITE-HEAVY (fast enc, modest dec)</text>
+<text class="ax-lbl" x="889.0" y="480.0" text-anchor="middle">Encode Throughput (MB/s, log scale) →</text>
+<text class="ax-lbl" transform="translate(610.0,278.0) rotate(-90)" text-anchor="middle">Decode Throughput (GB/s) ↑</text>
+<circle cx="1043.3" cy="333.1" r="5.4" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.5"/>
+<text class="pt-lbl" x="1034.3" y="347.1" fill="#059669" text-anchor="end">L1 · 28%</text>
+<circle cx="1020.2" cy="298.4" r="5.4" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.5"/>
+<text class="pt-lbl" x="1029.2" y="302.4" fill="#059669" text-anchor="start">L2 · 27%</text>
+<circle cx="971.4" cy="260.7" r="5.4" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.5"/>
+<text class="pt-lbl" x="980.4" y="253.7" fill="#059669" text-anchor="start">L3 · 25%</text>
+<circle cx="924.0" cy="299.4" r="5.4" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.5"/>
+<text class="pt-lbl" x="933.0" y="303.4" fill="#059669" text-anchor="start">H · 19%</text>
+<circle cx="808.0" cy="220.0" r="5.4" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.5"/>
+<text class="pt-lbl" x="817.0" y="224.0" fill="#059669" text-anchor="start">L5 · 22%</text>
+<circle cx="679.8" cy="223.5" r="5.4" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.5"/>
+<text class="pt-lbl" x="688.8" y="227.5" fill="#059669" text-anchor="start">L6 · 16%</text>
+<circle cx="881.0" cy="351.5" r="5.4" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.5"/>
+<text class="pt-lbl" x="872.0" y="344.5" fill="#059669" text-anchor="end">L11 · 14%</text>
+<circle cx="687.0" cy="340.9" r="5.4" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.5"/>
+<text class="pt-lbl" x="696.0" y="344.9" fill="#059669" text-anchor="start">L13 · 13%</text>
+<circle cx="685.8" cy="138.7" r="4.6" fill="#ffffff" stroke="#DC2626" stroke-opacity="1.0" stroke-width="2.1"/>
+<text class="pt-lbl" x="694.8" y="142.7" fill="#DC2626" text-anchor="start">C++ L6 · 16%</text>
+<circle cx="969.1" cy="234.7" r="4.6" fill="#ffffff" stroke="#DC2626" stroke-opacity="1.0" stroke-width="2.1"/>
+<circle cx="1054.0" cy="324.4" r="4.6" fill="#ffffff" stroke="#DC2626" stroke-opacity="1.0" stroke-width="2.1"/>
+<polygon points="1096.1,396.6 1102.3,402.8 1096.1,409.0 1089.9,402.8" fill="#059669" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.4"/>
+<polygon points="1102.5,395.3 1108.3,401.1 1102.5,406.9 1096.7,401.1" fill="#ffffff" stroke="#D97706" stroke-opacity="1.0" stroke-width="2.2"/>
+<text class="pt-lbl" x="1124.5" y="421.1" fill="#D97706" text-anchor="end">lz4 · 21%</text>
+<rect x="1081.3" y="372.3" width="9.0" height="9.0" rx="1.5" fill="#2563EB" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.4"/>
+<text class="pt-lbl" x="1077.8" y="366.8" fill="#2563EB" text-anchor="end">zstd L-3 · 19%</text>
+<rect x="1063.6" y="379.9" width="9.0" height="9.0" rx="1.5" fill="#2563EB" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.4"/>
+<text class="pt-lbl" x="1058.1" y="400.4" fill="#2563EB" text-anchor="end">zstd L1 · 13%</text>
+<rect x="972.3" y="378.8" width="9.0" height="9.0" rx="1.5" fill="#2563EB" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.4"/>
+<text class="pt-lbl" x="967.8" y="397.3" fill="#2563EB" text-anchor="end">zstd L6 · 13%</text>
+<rect x="753.0" y="366.8" width="9.0" height="9.0" rx="1.5" fill="#2563EB" fill-opacity="1.0" stroke="#ffffff" stroke-width="1.4"/>
+<text class="pt-lbl" x="766.5" y="384.3" fill="#2563EB" text-anchor="start">zstd L19 · 12%</text>
+<text class="footer" x="24" y="506.0">Data: benchmarks/pareto_2026-12-08.json · AMD Ryzen 9 7900X 12-Core Processor · misa77 shifts CPU work from decode into encode (top-left/top-right); zstd and lz4_flex stay write-optimized (bottom-right).</text>
+</svg>

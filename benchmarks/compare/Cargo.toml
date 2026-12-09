@@ -1,0 +1,26 @@
+[package]
+name = "misa77-bench-compare"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["misa77-forbid-unsafe", "misa77-avx512", "lz4-safe", "cpp"]
+## Enforce `#![forbid(unsafe_code)]` on `misa77` even under feature unification.
+misa77-forbid-unsafe = ["misa77/forbid-unsafe"]
+## Enable safe runtime-dispatched AVX-512 (x86-64-v4) kernels in `misa77`.
+misa77-avx512 = ["misa77/avx512"]
+## Opt-in experimental x86-64 naked-asm Entropy decode kernels in `misa77`.
+misa77-asm = ["misa77/asm-commands"]
+## Enable `#![forbid(unsafe_code)]` safe paths in `lz4_flex` (disable to benchmark unchecked Rust pointers).
+lz4-safe = ["lz4_flex/safe-encode", "lz4_flex/safe-decode"]
+## Link upstream C++ `libmisa77.a` when `MISA77_CPP_DIR` is set at build time.
+cpp = []
+
+[dependencies]
+misa77 = { path = "../..", default-features = false, features = ["std", "compress", "simd"] }
+lz4_flex = { version = "0.14.2", default-features = false, features = ["std", "checked-decode"] }
+zstd = "0.14.5"
+zenbench = "0.1.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
