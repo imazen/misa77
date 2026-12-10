@@ -11,7 +11,7 @@ Pure-Rust lossless decompression and compression for all three [misa77](https://
 
 ```toml
 [dependencies]
-misa77 = "0.1.1"
+misa77 = "0.1.2"
 ```
 
 One-shot compression and bomb-safe bounded decompression (`compress` / `alloc`, default-enabled):
@@ -111,13 +111,13 @@ Minimal builds:
 
 ```toml
 # Zero-alloc no_std Light + Heavy decoder (only `enough`, zero proc-macros):
-misa77 = { version = "0.1.1", default-features = false }
+misa77 = { version = "0.1.2", default-features = false }
 
 # no_std + alloc all-formats scalar decoder (zero proc-macros):
-misa77 = { version = "0.1.1", default-features = false, features = ["alloc"] }
+misa77 = { version = "0.1.2", default-features = false, features = ["alloc"] }
 
 # wasm32 decode + encode with SIMD128:
-misa77 = { version = "0.1.1", default-features = false, features = ["alloc", "compress", "simd"] }
+misa77 = { version = "0.1.2", default-features = false, features = ["alloc", "compress", "simd"] }
 ```
 
 ### Production Supply Chain

@@ -10,7 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 *(None.)*
 
-## [0.1.1] - 2026-12-10
+## [0.1.2] - 2026-12-10
+
+### Fixed
+
+- Synced tracked `Cargo.lock` with `Cargo.toml` so `cargo package` passes cleanly (`0.1.1` was tagged but not published to crates.io; this release publishes all AArch64 NEON and WebAssembly `simd128` kernels from `0.1.1`).
+
+## [0.1.1] - 2026-12-10 (unreleased on crates.io)
 
 ### Added
 

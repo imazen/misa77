@@ -13,7 +13,7 @@ Pure-Rust lossless decompression and compression for all three [misa77](https://
 
 ```toml
 [dependencies]
-misa77 = "0.1.1"
+misa77 = "0.1.2"
 ```
 
 One-shot compression and bomb-safe bounded decompression (`compress` / `alloc`, default-enabled):
@@ -70,7 +70,7 @@ Measured with paired interleaved [`zenbench`](https://github.com/imazen/zenbench
 ![Linked-axis Decode vs Encode Pareto comparison colored by safety level showing misa77 owning the high-speed Decode x Size Pareto frontier while zstd and lz4_flex lead Encode x Size](https://raw.githubusercontent.com/imazen/misa77/main/benchmarks/charts/pareto_tradeoff.svg)
 
 - **Decode × Size Pareto front (x86-64):** Pure `#![forbid(unsafe_code)]` `misa77` reaches `4.6–14.8 GB/s` on Silesia (`32.5–45.9%` ratio) and `7.5–16.2 GB/s` on real image planes (`12.8–22.0%` ratio) — 2.5–5.4× faster decode than `lz4_flex` and `zstd` (`-3..19`) at matched or tighter sizes.
-- **Decode × Size Pareto front (ARM64 NEON, added in `0.1.1`):** Pure `#![forbid(unsafe_code)]` NEON Entropy kernels deliver `3.7–4.1 GiB/s` aggregate decode on mixed scientific/Parquet/stats payloads (`1.8–2.3×` over `0.1.0`, up to `3.45×` on stride-2 DELTA streams and `11.8 GiB/s` on Arrow IPC), alongside `18–27 GB/s` on Light and Heavy.
+- **Decode × Size Pareto front (ARM64 NEON, added in `0.1.2`):** Pure `#![forbid(unsafe_code)]` NEON Entropy kernels deliver `3.7–4.1 GiB/s` aggregate decode on mixed scientific/Parquet/stats payloads (`1.8–2.3×` over `0.1.0`, up to `3.45×` on stride-2 DELTA streams and `11.8 GiB/s` on Arrow IPC), alongside `18–27 GB/s` on Light and Heavy.
 - **Encode × Size Pareto front:** `zstd` (`-3..19`, `676–1810 MB/s`) and `lz4_flex` (`893–2349 MB/s`) lead encode throughput; `misa77` safe Rust achieves `85–105%` of upstream C++ `libmisa77.a` encode speed (`L1–L6`) at 0.00% ratio difference.
 
 Full methodology, pinned peer versions, raw CSV/JSON data, and additional charts (operating quadrants, read-heavy breakeven curves, and safety/allocation parity vs C++) live in **[benchmarks/README.md](https://github.com/imazen/misa77/blob/main/benchmarks/README.md)**.
@@ -126,13 +126,13 @@ Minimal builds:
 
 ```toml
 # Zero-alloc no_std Light + Heavy decoder (only `enough`, zero proc-macros):
-misa77 = { version = "0.1.1", default-features = false }
+misa77 = { version = "0.1.2", default-features = false }
 
 # no_std + alloc all-formats scalar decoder (zero proc-macros):
-misa77 = { version = "0.1.1", default-features = false, features = ["alloc"] }
+misa77 = { version = "0.1.2", default-features = false, features = ["alloc"] }
 
 # wasm32 decode + encode with SIMD128:
-misa77 = { version = "0.1.1", default-features = false, features = ["alloc", "compress", "simd"] }
+misa77 = { version = "0.1.2", default-features = false, features = ["alloc", "compress", "simd"] }
 ```
 
 ### Production Supply Chain
