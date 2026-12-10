@@ -11,7 +11,7 @@ Pure-Rust lossless decompression and compression for all three [misa77](https://
 
 ```toml
 [dependencies]
-misa77 = "0.1.0"
+misa77 = "0.1.1"
 ```
 
 One-shot compression and bomb-safe bounded decompression (`compress` / `alloc`, default-enabled):
@@ -55,7 +55,7 @@ assert_eq!(&output[..outcome.output_written], data);
 
 ## Where misa77 fits
 
-`misa77` occupies a distinct region of the **Decode Speed × Compressed Size** Pareto front — delivering multi-GB/s decoding (`4.6–16.2 GB/s` in pure `#![forbid(unsafe_code)]` Rust on Zen 4) at sizes tighter than LZ4 — in exchange for slower encoding than [`zstd`](https://crates.io/crates/zstd) and [`lz4_flex`](https://crates.io/crates/lz4_flex).
+`misa77` occupies a distinct region of the **Decode Speed × Compressed Size** Pareto front — delivering multi-GB/s decoding in pure `#![forbid(unsafe_code)]` Rust (`4.6–16.2 GB/s` on x86-64 Zen 4; `4.5–27.3 GB/s` on ARM64 Apple Silicon across Entropy, Heavy, and Light) at sizes tighter than LZ4 — in exchange for slower encoding than [`zstd`](https://crates.io/crates/zstd) and [`lz4_flex`](https://crates.io/crates/lz4_flex).
 
 - **Great fit:** Read-heavy caches, immutable assets, image/tile planes, IPC payloads decoded many times, or anywhere decompression latency and memory safety matter most (past roughly 8–20 reads per write, faster decode repays the encode cost).
 - **Prefer peers when:** Write-once/read-once streaming or maximum encode throughput is the bottleneck (`lz4_flex` and `zstd` fast levels excel at Encode Speed × Size), or when standard framing interoperability (`zstd` RFC 8878 / `zenflate` gzip/zlib) is required.
@@ -111,13 +111,13 @@ Minimal builds:
 
 ```toml
 # Zero-alloc no_std Light + Heavy decoder (only `enough`, zero proc-macros):
-misa77 = { version = "0.1.0", default-features = false }
+misa77 = { version = "0.1.1", default-features = false }
 
 # no_std + alloc all-formats scalar decoder (zero proc-macros):
-misa77 = { version = "0.1.0", default-features = false, features = ["alloc"] }
+misa77 = { version = "0.1.1", default-features = false, features = ["alloc"] }
 
 # wasm32 decode + encode with SIMD128:
-misa77 = { version = "0.1.0", default-features = false, features = ["alloc", "compress", "simd"] }
+misa77 = { version = "0.1.1", default-features = false, features = ["alloc", "compress", "simd"] }
 ```
 
 ### Production Supply Chain

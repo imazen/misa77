@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### QUEUED BREAKING CHANGES
+
+*(None.)*
+
+## [0.1.1] - 2026-12-10
+
 ### Added
 
 - **Safe AArch64 NEON Entropy decode kernels (`#![forbid(unsafe_code)]`, `#[attune]`):**
@@ -15,10 +21,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - `lcp32_neon`, `lcp_long_neon`, `submask16_neon`, `mismatch48_neon`, `eqmask8_neon`, `rowpush8_neon`, and `liveset_word64_neon` wired across Light (`L1–L5`), Heavy (`L6`), and Entropy (`L11–L13`) encoders with exact scalar-parity unit tests.
 - **Safe WebAssembly `simd128` DELTA restoration (`delta_restore_wasm128`):**
   - Vectorized `wasm32` `simd128` DELTA restoration for strides `1..=32`, verified live under `wasmtime` (`wasm32-wasip1` with `+simd128`).
-
-### QUEUED BREAKING CHANGES
-
-*(None.)*
 
 ## [0.1.0] - 2026-12-08
 
