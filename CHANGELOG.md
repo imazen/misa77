@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Safe AArch64 NEON Entropy decode kernels (`#![forbid(unsafe_code)]`, `#[attune]`):**
+  - Vectorized short- and medium-stride DELTA restoration (`delta_restore_neon` for strides `1..=32`), 16-byte kind-N command counting (`count_new_commands_neon`), 8-offset SIMD plane merging (`vqtbl1_u8` + `vzip1q_u8`/`vzip1q_u16`), and 4-command tiered fixed-window replay (`merge_and_run_neon` / `run_cmd_window_neon`).
+  - Lifts safe ARM64 Entropy decode throughput by **+78% to +130%** aggregate (`1.60 -> 3.68 GiB/s` on Level 13, `2.21 -> 4.14 GiB/s` on Level 12) and up to **3.45×** on stride-2 DELTA streams (`629 MiB/s -> 2.12 GiB/s`), verified 3,572/3,572 byte-exact against upstream C++ v0.9.0.
+- **Safe AArch64 NEON encoder primitives (`#![forbid(unsafe_code)]`):**
+  - `lcp32_neon`, `lcp_long_neon`, `submask16_neon`, `mismatch48_neon`, `eqmask8_neon`, `rowpush8_neon`, and `liveset_word64_neon` wired across Light (`L1–L5`), Heavy (`L6`), and Entropy (`L11–L13`) encoders with exact scalar-parity unit tests.
+- **Safe WebAssembly `simd128` DELTA restoration (`delta_restore_wasm128`):**
+  - Vectorized `wasm32` `simd128` DELTA restoration for strides `1..=32`, verified live under `wasmtime` (`wasm32-wasip1` with `+simd128`).
+
 ### QUEUED BREAKING CHANGES
 
 *(None.)*

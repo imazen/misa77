@@ -16,6 +16,8 @@ use enough::Stop;
 
 use crate::encode::OutputWriter;
 use crate::encode::sais::{Liveset, Sais, liveset_build_with};
+#[cfg(all(target_arch = "aarch64", feature = "simd"))]
+use crate::encode::simd_ops::{lcp_long_neon, lcp32_neon, liveset_word64_neon, submask16_neon};
 use crate::encode::simd_ops::{
     lcp_long_scalar, lcp32_scalar, liveset_word64_scalar, submask16_scalar,
 };
@@ -496,6 +498,18 @@ fn blitz_v3(
     light_blitz_body!(input, dst, state, stop, lcp32_v3)
 }
 
+#[cfg(feature = "simd")]
+#[attune(wrap, inline(never))]
+fn blitz_neon(
+    _t: NeonToken,
+    input: &[u8],
+    dst: &mut [u8],
+    state: &mut State,
+    stop: &impl Stop,
+) -> Result<usize, CompressionError> {
+    light_blitz_body!(input, dst, state, stop, lcp32_neon)
+}
+
 #[inline(never)]
 fn blitz_scalar(
     input: &[u8],
@@ -526,6 +540,10 @@ pub(crate) fn encode_blitz(
         #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
         if let Some(t) = X64V3Token::summon() {
             return blitz_v3(t, inp, dst, st, stop);
+        }
+        #[cfg(all(target_arch = "aarch64", feature = "simd"))]
+        if let Some(t) = NeonToken::summon() {
+            return blitz_neon(t, inp, dst, st, stop);
         }
         blitz_scalar(inp, dst, st, stop)
     })
@@ -750,6 +768,18 @@ fn swift_v3(
     light_swift_body!(input, dst, state, stop, lcp32_v3)
 }
 
+#[cfg(feature = "simd")]
+#[attune(wrap, inline(never))]
+fn swift_neon(
+    _t: NeonToken,
+    input: &[u8],
+    dst: &mut [u8],
+    state: &mut State,
+    stop: &impl Stop,
+) -> Result<usize, CompressionError> {
+    light_swift_body!(input, dst, state, stop, lcp32_neon)
+}
+
 #[inline(never)]
 fn swift_scalar(
     input: &[u8],
@@ -780,6 +810,10 @@ pub(crate) fn encode_swift(
         #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
         if let Some(t) = X64V3Token::summon() {
             return swift_v3(t, inp, dst, st, stop);
+        }
+        #[cfg(all(target_arch = "aarch64", feature = "simd"))]
+        if let Some(t) = NeonToken::summon() {
+            return swift_neon(t, inp, dst, st, stop);
         }
         swift_scalar(inp, dst, st, stop)
     })
@@ -1018,6 +1052,18 @@ fn loose_v3(
     light_loose_body!(input, dst, state, stop, lcp32_v3, submask16_v3)
 }
 
+#[cfg(feature = "simd")]
+#[attune(wrap, inline(never))]
+fn loose_neon(
+    _t: NeonToken,
+    input: &[u8],
+    dst: &mut [u8],
+    state: &mut State,
+    stop: &impl Stop,
+) -> Result<usize, CompressionError> {
+    light_loose_body!(input, dst, state, stop, lcp32_neon, submask16_neon)
+}
+
 #[inline(never)]
 fn loose_scalar(
     input: &[u8],
@@ -1048,6 +1094,10 @@ pub(crate) fn encode_loose(
         #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
         if let Some(t) = X64V3Token::summon() {
             return loose_v3(t, inp, dst, st, stop);
+        }
+        #[cfg(all(target_arch = "aarch64", feature = "simd"))]
+        if let Some(t) = NeonToken::summon() {
+            return loose_neon(t, inp, dst, st, stop);
         }
         loose_scalar(inp, dst, st, stop)
     })
@@ -1281,6 +1331,18 @@ fn keen_v3(
     light_keen_body!(input, dst, state, stop, lcp32_v3)
 }
 
+#[cfg(feature = "simd")]
+#[attune(wrap, inline(never))]
+fn keen_neon(
+    _t: NeonToken,
+    input: &[u8],
+    dst: &mut [u8],
+    state: &mut State,
+    stop: &impl Stop,
+) -> Result<usize, CompressionError> {
+    light_keen_body!(input, dst, state, stop, lcp32_neon)
+}
+
 #[inline(never)]
 fn keen_scalar(
     input: &[u8],
@@ -1311,6 +1373,10 @@ pub(crate) fn encode_keen(
         #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
         if let Some(t) = X64V3Token::summon() {
             return keen_v3(t, inp, dst, st, stop);
+        }
+        #[cfg(all(target_arch = "aarch64", feature = "simd"))]
+        if let Some(t) = NeonToken::summon() {
+            return keen_neon(t, inp, dst, st, stop);
         }
         keen_scalar(inp, dst, st, stop)
     })
@@ -1551,6 +1617,17 @@ fn optimal_v3(
     light_optimal_body!(input, state, stop, lcp_long_v3, liveset_word64_v3)
 }
 
+#[cfg(feature = "simd")]
+#[attune(wrap, inline(never))]
+fn optimal_neon(
+    _t: NeonToken,
+    input: &[u8],
+    state: &mut State,
+    stop: &impl Stop,
+) -> Result<usize, CompressionError> {
+    light_optimal_body!(input, state, stop, lcp_long_neon, liveset_word64_neon)
+}
+
 #[inline(never)]
 fn optimal_scalar(
     input: &[u8],
@@ -1585,7 +1662,13 @@ pub(crate) fn encode_optimal(
         } else {
             optimal_scalar(input, state, stop)?
         }
-        #[cfg(not(all(target_arch = "x86_64", feature = "simd")))]
+        #[cfg(all(target_arch = "aarch64", feature = "simd"))]
+        if let Some(t) = NeonToken::summon() {
+            optimal_neon(t, input, state, stop)?
+        } else {
+            optimal_scalar(input, state, stop)?
+        }
+        #[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd")))]
         {
             optimal_scalar(input, state, stop)?
         }

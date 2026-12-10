@@ -19,6 +19,8 @@ use crate::encode::block_coder::{
     CMD_OF, COST_INF, ENC_WINDOW, INITIAL_DIS, MAX_LIT, MIN_DIS, MIN_NEW_TOK_MATCH_LEN, PRICE_UNIT,
     PriceTable, RUN_TAB, Streams, TK_LIT, TK_REP, Token, kind_of, min_len,
 };
+#[cfg(all(target_arch = "aarch64", feature = "simd"))]
+use crate::encode::simd_ops::{eqmask8_neon, lcp_long_neon, lcp32_neon, rowpush8_neon};
 use crate::encode::simd_ops::{
     eqmask8_scalar, lcp_long_scalar, lcp32_scalar, relax_mid_scalar, rowpush8_scalar,
 };
@@ -479,6 +481,27 @@ fn entropy_fast_v3(
     )
 }
 
+#[cfg(feature = "simd")]
+#[attune(wrap, inline(never))]
+fn entropy_fast_neon(
+    _t: NeonToken,
+    state: &mut FastState,
+    src: &[u8],
+    writer: &mut OutputWriter<'_>,
+    stop: &impl Stop,
+) -> Result<(), CompressionError> {
+    entropy_fast_body!(
+        state,
+        src,
+        writer,
+        stop,
+        lcp32_neon,
+        lcp_long_neon,
+        eqmask8_neon,
+        rowpush8_neon
+    )
+}
+
 #[inline(never)]
 fn entropy_fast_scalar(
     state: &mut FastState,
@@ -526,7 +549,13 @@ pub(crate) fn encode_fast(
     } else {
         entropy_fast_scalar(state, input, &mut writer, stop)?;
     }
-    #[cfg(not(all(target_arch = "x86_64", feature = "simd")))]
+    #[cfg(all(target_arch = "aarch64", feature = "simd"))]
+    if let Some(t) = NeonToken::summon() {
+        entropy_fast_neon(t, state, input, &mut writer, stop)?;
+    } else {
+        entropy_fast_scalar(state, input, &mut writer, stop)?;
+    }
+    #[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd")))]
     {
         entropy_fast_scalar(state, input, &mut writer, stop)?;
     }
@@ -1336,6 +1365,29 @@ fn entropy_mid_v3(
     )
 }
 
+// Note: 4-wide NEON DP relaxation regresses ~8% vs scalar branch-skipping on
+// wide OoO ARM64 cores (Apple M6), so NEON accelerates LCP matching here while
+// keeping `relax_mid_scalar`.
+#[cfg(feature = "simd")]
+#[attune(wrap, inline(never))]
+fn entropy_mid_neon(
+    _t: NeonToken,
+    state: &mut MidState,
+    src: &[u8],
+    writer: &mut OutputWriter<'_>,
+    stop: &impl Stop,
+) -> Result<(), CompressionError> {
+    entropy_mid_body!(
+        state,
+        src,
+        writer,
+        stop,
+        lcp32_neon,
+        lcp_long_neon,
+        relax_mid_scalar
+    )
+}
+
 #[inline(never)]
 fn entropy_mid_scalar(
     state: &mut MidState,
@@ -1382,7 +1434,13 @@ pub(crate) fn encode_mid(
     } else {
         entropy_mid_scalar(state, input, &mut writer, stop)?;
     }
-    #[cfg(not(all(target_arch = "x86_64", feature = "simd")))]
+    #[cfg(all(target_arch = "aarch64", feature = "simd"))]
+    if let Some(t) = NeonToken::summon() {
+        entropy_mid_neon(t, state, input, &mut writer, stop)?;
+    } else {
+        entropy_mid_scalar(state, input, &mut writer, stop)?;
+    }
+    #[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd")))]
     {
         entropy_mid_scalar(state, input, &mut writer, stop)?;
     }

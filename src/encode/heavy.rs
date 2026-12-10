@@ -14,6 +14,8 @@ use enough::Stop;
 
 use crate::encode::OutputWriter;
 use crate::encode::sais::{Liveset, Sais, liveset_build_with};
+#[cfg(all(target_arch = "aarch64", feature = "simd"))]
+use crate::encode::simd_ops::{lcp_long_neon, liveset_word64_neon, mismatch48_neon};
 use crate::encode::simd_ops::{lcp_long_scalar, liveset_word64_scalar, mismatch48_scalar};
 #[cfg(all(target_arch = "x86_64", feature = "simd"))]
 use crate::encode::simd_ops::{lcp_long_v3, liveset_word64_v3, mismatch48_v3};
@@ -1202,6 +1204,30 @@ fn heavy_opt_v3(
     )
 }
 
+#[cfg(feature = "simd")]
+#[attune(wrap, inline(never))]
+fn heavy_opt_neon(
+    _t: NeonToken,
+    state: &mut State,
+    src: &[u8],
+    writer: &mut OutputWriter<'_>,
+    tables: &DecodeTables,
+    book: &ParseBook,
+    stop: &impl Stop,
+) -> Result<(), CompressionError> {
+    heavy_optimal_body!(
+        state,
+        src,
+        writer,
+        tables,
+        book,
+        stop,
+        lcp_long_neon,
+        mismatch48_neon,
+        liveset_word64_neon
+    )
+}
+
 #[inline(never)]
 fn heavy_opt_scalar(
     state: &mut State,
@@ -1253,7 +1279,13 @@ pub(crate) fn encode_optimal(
     } else {
         heavy_opt_scalar(state, input, &mut writer, tables, book, stop)?;
     }
-    #[cfg(not(all(target_arch = "x86_64", feature = "simd")))]
+    #[cfg(all(target_arch = "aarch64", feature = "simd"))]
+    if let Some(t) = NeonToken::summon() {
+        heavy_opt_neon(t, state, input, &mut writer, tables, book, stop)?;
+    } else {
+        heavy_opt_scalar(state, input, &mut writer, tables, book, stop)?;
+    }
+    #[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd")))]
     {
         heavy_opt_scalar(state, input, &mut writer, tables, book, stop)?;
     }

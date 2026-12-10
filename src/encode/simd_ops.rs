@@ -1,8 +1,9 @@
 //! Safe runtime-dispatched SIMD primitives for misa77 encoders.
 //!
 //! All implementations are `#![forbid(unsafe_code)]`, using `archmage::attune`
-//! for AVX2 (`v3`) and AVX-512 (`v4`, behind the explicit `avx512` feature)
-//! with exact scalar fallbacks on every target (including `no_std` and `wasm32`).
+//! for AVX2 (`v3`), AVX-512 (`v4`, behind the explicit `avx512` feature), and
+//! AArch64 NEON (`neon`), with exact scalar fallbacks on every target
+//! (including `no_std` and `wasm32`).
 
 #[cfg(feature = "simd")]
 use archmage::prelude::*;
@@ -884,13 +885,185 @@ pub(crate) fn relax_opt_v4<const K: usize>(
     }
 }
 
+// ============================================================================
+// AArch64 NEON primitives via #[attune(neon, import_intrinsics)]
+// ============================================================================
+
+#[cfg(feature = "simd")]
+#[attune(neon, import_intrinsics)]
+pub(crate) fn lcp32_neon(a: &[u8; 32], b: &[u8; 32]) -> usize {
+    #[cfg(target_endian = "little")]
+    {
+        let [a0, a1] = bytemuck::cast_ref::<[u8; 32], [[u8; 16]; 2]>(a);
+        let [b0, b1] = bytemuck::cast_ref::<[u8; 32], [[u8; 16]; 2]>(b);
+        let neq0 = vmvnq_u8(vceqq_u8(vld1q_u8(a0), vld1q_u8(b0)));
+        let nib0 = vshrn_n_u16::<4>(vreinterpretq_u16_u8(neq0));
+        let mask0 = vget_lane_u64::<0>(vreinterpret_u64_u8(nib0));
+        if mask0 != 0 {
+            return (mask0.trailing_zeros() as usize) >> 2;
+        }
+        let neq1 = vmvnq_u8(vceqq_u8(vld1q_u8(a1), vld1q_u8(b1)));
+        let nib1 = vshrn_n_u16::<4>(vreinterpretq_u16_u8(neq1));
+        let mask1 = vget_lane_u64::<0>(vreinterpret_u64_u8(nib1));
+        if mask1 != 0 {
+            return 16 + ((mask1.trailing_zeros() as usize) >> 2);
+        }
+        32
+    }
+    #[cfg(target_endian = "big")]
+    {
+        lcp32_scalar(a, b)
+    }
+}
+
+#[cfg(feature = "simd")]
+#[attune(neon, import_intrinsics)]
+pub(crate) fn lcp_long_neon(a: &[u8], b: &[u8], max_len: usize) -> usize {
+    let lim = max_len.min(a.len()).min(b.len());
+    let mut i = 0;
+    if lim >= 8
+        && let (Some(ca), Some(cb)) = (a.first_chunk::<8>(), b.first_chunk::<8>())
+    {
+        let diff = u64::from_le_bytes(*ca) ^ u64::from_le_bytes(*cb);
+        if diff != 0 {
+            return (diff.trailing_zeros() as usize) >> 3;
+        }
+        i = 8;
+    }
+    while i + 32 <= lim {
+        if let (Some(ca), Some(cb)) = (
+            a.get(i..).and_then(|s| s.first_chunk::<32>()),
+            b.get(i..).and_then(|s| s.first_chunk::<32>()),
+        ) {
+            let l = lcp32_neon(ca, cb);
+            i += l;
+            if l < 32 {
+                return i;
+            }
+        } else {
+            break;
+        }
+    }
+    while i + 8 <= lim {
+        if let (Some(ca), Some(cb)) = (
+            a.get(i..).and_then(|s| s.first_chunk::<8>()),
+            b.get(i..).and_then(|s| s.first_chunk::<8>()),
+        ) {
+            let diff = u64::from_le_bytes(*ca) ^ u64::from_le_bytes(*cb);
+            if diff != 0 {
+                return i + ((diff.trailing_zeros() as usize) >> 3);
+            }
+            i += 8;
+        } else {
+            break;
+        }
+    }
+    while i < lim && a[i] == b[i] {
+        i += 1;
+    }
+    i
+}
+
+#[cfg(feature = "simd")]
+#[attune(neon, import_intrinsics)]
+pub(crate) fn submask16_neon(slots: &[u32; 16], key: u32, keep: u32) -> u32 {
+    let vkey = vdupq_n_u32(key);
+    let vkeep = vdupq_n_u32(keep);
+    let [s0, s1, s2, s3] = bytemuck::cast_ref::<[u32; 16], [[u32; 4]; 4]>(slots);
+    let e0 = vceqzq_u32(vandq_u32(vsubq_u32(vkey, vld1q_u32(s0)), vkeep));
+    let e1 = vceqzq_u32(vandq_u32(vsubq_u32(vkey, vld1q_u32(s1)), vkeep));
+    let e2 = vceqzq_u32(vandq_u32(vsubq_u32(vkey, vld1q_u32(s2)), vkeep));
+    let e3 = vceqzq_u32(vandq_u32(vsubq_u32(vkey, vld1q_u32(s3)), vkeep));
+    let b0 = vld1q_u32(&[1, 2, 4, 8]);
+    let b1 = vld1q_u32(&[16, 32, 64, 128]);
+    let b2 = vld1q_u32(&[256, 512, 1024, 2048]);
+    let b3 = vld1q_u32(&[4096, 8192, 16384, 32768]);
+    let m01 = vorrq_u32(vandq_u32(e0, b0), vandq_u32(e1, b1));
+    let m23 = vorrq_u32(vandq_u32(e2, b2), vandq_u32(e3, b3));
+    vaddvq_u32(vorrq_u32(m01, m23))
+}
+
+#[cfg(feature = "simd")]
+#[attune(neon, import_intrinsics)]
+pub(crate) fn mismatch48_neon(a: &[u8; 48], b: &[u8; 48]) -> u64 {
+    const WEIGHTS: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
+    let [a0, a1, a2] = bytemuck::cast_ref::<[u8; 48], [[u8; 16]; 3]>(a);
+    let [b0, b1, b2] = bytemuck::cast_ref::<[u8; 48], [[u8; 16]; 3]>(b);
+    let w = vld1q_u8(&WEIGHTS);
+    let t0 = vandq_u8(vmvnq_u8(vceqq_u8(vld1q_u8(a0), vld1q_u8(b0))), w);
+    let t1 = vandq_u8(vmvnq_u8(vceqq_u8(vld1q_u8(a1), vld1q_u8(b1))), w);
+    let t2 = vandq_u8(vmvnq_u8(vceqq_u8(vld1q_u8(a2), vld1q_u8(b2))), w);
+    let z = vdupq_n_u8(0);
+    let p01 = vpaddq_u8(t0, t1);
+    let p2z = vpaddq_u8(t2, z);
+    let q = vpaddq_u8(p01, p2z);
+    let r = vpaddq_u8(q, z);
+    let mut buf = [0u8; 8];
+    vst1_u8(&mut buf, vget_low_u8(r));
+    u64::from_le_bytes(buf)
+}
+
+#[cfg(feature = "simd")]
+#[attune(neon, import_intrinsics)]
+pub(crate) fn eqmask8_neon(row: &[u32; 8], v: u32, shift: u32) -> u32 {
+    let [r0, r1] = bytemuck::cast_ref::<[u32; 8], [[u32; 4]; 2]>(row);
+    let vshift = vdupq_n_s32((shift as i32).wrapping_neg());
+    let vv = vdupq_n_u32(v);
+    let e0 = vceqq_u32(vshlq_u32(vld1q_u32(r0), vshift), vv);
+    let e1 = vceqq_u32(vshlq_u32(vld1q_u32(r1), vshift), vv);
+    let b0 = vld1q_u32(&[1, 2, 4, 8]);
+    let b1 = vld1q_u32(&[16, 32, 64, 128]);
+    vaddvq_u32(vorrq_u32(vandq_u32(e0, b0), vandq_u32(e1, b1)))
+}
+
+#[cfg(feature = "simd")]
+#[attune(neon, import_intrinsics)]
+pub(crate) fn rowpush8_neon(row: &mut [u32; 8], v: u32) {
+    let [r0, r1] = bytemuck::cast_mut::<[u32; 8], [[u32; 4]; 2]>(row);
+    let lo = vld1q_u32(r0);
+    let hi = vld1q_u32(r1);
+    let new_hi = vextq_u32::<3>(lo, hi);
+    let new_lo = vextq_u32::<3>(vdupq_n_u32(v), lo);
+    vst1q_u32(r0, new_lo);
+    vst1q_u32(r1, new_hi);
+}
+
+#[cfg(feature = "simd")]
+#[attune(neon, import_intrinsics)]
+pub(crate) fn liveset_word64_neon(sa: &[i32; 64], lo: i32, hi: i32) -> u64 {
+    let vlo = vdupq_n_s32(lo);
+    let vhi = vdupq_n_s32(hi);
+    let b0 = vld1q_u32(&[1, 2, 4, 8]);
+    let b1 = vld1q_u32(&[16, 32, 64, 128]);
+    let b2 = vld1q_u32(&[256, 512, 1024, 2048]);
+    let b3 = vld1q_u32(&[4096, 8192, 16384, 32768]);
+    let chunks = bytemuck::cast_ref::<[i32; 64], [[[i32; 4]; 4]; 4]>(sa);
+    let mut bits = 0u64;
+    let mut g = 0usize;
+    while g < 4 {
+        let [c0, c1, c2, c3] = &chunks[g];
+        let v0 = vld1q_s32(c0);
+        let v1 = vld1q_s32(c1);
+        let v2 = vld1q_s32(c2);
+        let v3 = vld1q_s32(c3);
+        let m0 = vandq_u32(vandq_u32(vcgeq_s32(v0, vlo), vcleq_s32(v0, vhi)), b0);
+        let m1 = vandq_u32(vandq_u32(vcgeq_s32(v1, vlo), vcleq_s32(v1, vhi)), b1);
+        let m2 = vandq_u32(vandq_u32(vcgeq_s32(v2, vlo), vcleq_s32(v2, vhi)), b2);
+        let m3 = vandq_u32(vandq_u32(vcgeq_s32(v3, vlo), vcleq_s32(v3, vhi)), b3);
+        let w16 = vaddvq_u32(vorrq_u32(vorrq_u32(m0, m1), vorrq_u32(m2, m3)));
+        bits |= u64::from(w16) << (g * 16);
+        g += 1;
+    }
+    bits
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(all(target_arch = "x86_64", feature = "simd"))]
+    #[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
     use alloc::vec;
 
-    #[cfg(all(target_arch = "x86_64", feature = "simd"))]
+    #[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
     fn next_u64(state: &mut u64) -> u64 {
         *state = state
             .wrapping_mul(6364136223846793005)
@@ -1331,6 +1504,99 @@ mod tests {
             if let Some(t) = X64V4Token::summon() {
                 check_v4(t, &mut rng);
             }
+        }
+    }
+
+    #[cfg(all(target_arch = "aarch64", feature = "simd"))]
+    #[test]
+    fn simd_encoder_primitives_match_scalar() {
+        let mut rng = 0x1234_5678_9abc_def1_u64;
+
+        #[attune(wrap)]
+        fn check_neon(_t: NeonToken, rng: &mut u64) {
+            for diff_at in 0..=32 {
+                let mut a = [0x55u8; 32];
+                let mut b = [0x55u8; 32];
+                for i in 0..32 {
+                    let v = (next_u64(rng) >> 56) as u8;
+                    a[i] = v;
+                    b[i] = v;
+                }
+                if diff_at < 32 {
+                    b[diff_at] ^= 0x01;
+                }
+                assert_eq!(lcp32_neon(&a, &b), lcp32_scalar(&a, &b));
+                assert_eq!(lcp32_neon(&a, &b), diff_at);
+            }
+
+            let la = vec![0x33u8; 197];
+            let mut lb = la.clone();
+            for cut in [0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 128, 196, 197] {
+                lb.copy_from_slice(&la);
+                if cut < lb.len() {
+                    lb[cut] ^= 0x80;
+                }
+                assert_eq!(lcp_long_neon(&la, &lb, 197), lcp_long_scalar(&la, &lb, 197));
+                assert_eq!(lcp_long_neon(&la, &lb, 197), cut);
+            }
+
+            for _ in 0..64 {
+                let mut slots = [0u32; 16];
+                for s in &mut slots {
+                    *s = (next_u64(rng) >> 32) as u32;
+                }
+                let key = (next_u64(rng) >> 32) as u32;
+                let keep = 0xF000_0FFF;
+                slots[3] = key;
+                slots[12] = key ^ 0x00FF_0000;
+                assert_eq!(
+                    submask16_neon(&slots, key, keep),
+                    submask16_scalar(&slots, key, keep)
+                );
+
+                let mut ma = [0u8; 48];
+                let mut mb = [0u8; 48];
+                for i in 0..48 {
+                    let v = (next_u64(rng) >> 56) as u8;
+                    ma[i] = v;
+                    mb[i] = if (next_u64(rng) & 3) == 0 { v ^ 1 } else { v };
+                }
+                assert_eq!(mismatch48_neon(&ma, &mb), mismatch48_scalar(&ma, &mb));
+
+                let mut row = [0u32; 8];
+                for r in &mut row {
+                    *r = (next_u64(rng) >> 32) as u32;
+                }
+                let v = row[5] >> 24;
+                assert_eq!(eqmask8_neon(&row, v, 24), eqmask8_scalar(&row, v, 24));
+                assert_eq!(
+                    eqmask8_neon(&row, row[2], 0),
+                    eqmask8_scalar(&row, row[2], 0)
+                );
+
+                let mut r_s = row;
+                let mut r_n = row;
+                rowpush8_scalar(&mut r_s, 0xDEAD_BEEF);
+                rowpush8_neon(&mut r_n, 0xDEAD_BEEF);
+                assert_eq!(r_n, r_s);
+
+                let mut sa = [0i32; 64];
+                for s in &mut sa {
+                    *s = ((next_u64(rng) >> 40) as i32) - 500;
+                }
+                assert_eq!(
+                    liveset_word64_neon(&sa, -100, 5000),
+                    liveset_word64_scalar(&sa, -100, 5000)
+                );
+                assert_eq!(
+                    liveset_word64_neon(&sa, i32::MIN, i32::MAX),
+                    liveset_word64_scalar(&sa, i32::MIN, i32::MAX)
+                );
+            }
+        }
+
+        if let Some(t) = NeonToken::summon() {
+            check_neon(t, &mut rng);
         }
     }
 }

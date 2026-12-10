@@ -20,6 +20,8 @@ use crate::encode::block_coder::{
     INITIAL_DIS, MAX_LIT, MIN_DIS, MIN_NEW_TOK_MATCH_LEN, PriceTable, RUN_TAB, Streams, TK_LIT,
     TK_REP, Token, class_of, histogram, kind_of, min_len,
 };
+#[cfg(all(target_arch = "aarch64", feature = "simd"))]
+use crate::encode::simd_ops::lcp_long_neon;
 use crate::encode::simd_ops::{lcp_long_scalar, log2_f64, relax_opt_scalar};
 #[cfg(all(target_arch = "x86_64", feature = "simd"))]
 use crate::encode::simd_ops::{lcp_long_v3, relax_opt_v3};
@@ -1620,6 +1622,21 @@ fn entropy_opt_v3(
     entropy_optimal_body!(state, src, writer, stop, lcp_long_v3, relax_opt_v3)
 }
 
+// Note: 4-wide NEON DP relaxation regresses ~5% vs scalar on wide OoO ARM64
+// cores (Apple M6), so NEON accelerates `lcp_long` here while keeping
+// `relax_opt_scalar`.
+#[cfg(feature = "simd")]
+#[attune(wrap, inline(never))]
+fn entropy_opt_neon(
+    _t: NeonToken,
+    state: &mut OptimalState,
+    src: &[u8],
+    writer: &mut OutputWriter<'_>,
+    stop: &impl Stop,
+) -> Result<(), CompressionError> {
+    entropy_optimal_body!(state, src, writer, stop, lcp_long_neon, relax_opt_scalar)
+}
+
 #[inline(never)]
 fn entropy_opt_scalar(
     state: &mut OptimalState,
@@ -1659,7 +1676,13 @@ pub(crate) fn encode_optimal(
     } else {
         entropy_opt_scalar(state, input, &mut writer, stop)?;
     }
-    #[cfg(not(all(target_arch = "x86_64", feature = "simd")))]
+    #[cfg(all(target_arch = "aarch64", feature = "simd"))]
+    if let Some(t) = NeonToken::summon() {
+        entropy_opt_neon(t, state, input, &mut writer, stop)?;
+    } else {
+        entropy_opt_scalar(state, input, &mut writer, stop)?;
+    }
+    #[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd")))]
     {
         entropy_opt_scalar(state, input, &mut writer, stop)?;
     }
