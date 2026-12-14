@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 *(None.)*
 
+## [0.1.3] - 2026-12-14
+
+### Added
+
+- **Safe WebAssembly `simd128` Entropy decode kernels (`#![forbid(unsafe_code)]`, `#[attune]`):**
+  - Added vectorized `wasm32` `simd128` offset-plane merging (`u8x16_swizzle` + `EXPAND`), 16-byte kind-N command counting (`count_new_commands_wasm`), and 4-command tiered window replay (`merge_and_run_wasm` / `run_cmd_window_wasm` / `run_cmd_tail_wasm`), plus widened `COMMAND_PACK16` cfg to `wasm32`.
+  - Lifts V8 WASM128 lossless image decode throughput by **+48% to +65%** on `imij` `Compact`/`CompactFast` streams (`308 -> 506 MP/s` on `earth-4k`, `258 -> 426 MP/s` on `perito-moreno-4k`), verified bit-exact with zero regressions.
+
 ## [0.1.2] - 2026-12-10
 
 ### Fixed
