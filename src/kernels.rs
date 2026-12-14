@@ -47,7 +47,14 @@ fn byte_or_zero(bytes: &[u8], at: usize) -> u32 {
     u32::from(bytes.get(at).copied().unwrap_or(0))
 }
 
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const fn expand_table() -> [i64; 256] {
     let mut table = [0i64; 256];
     let mut flags = 0;
@@ -72,10 +79,24 @@ const fn expand_table() -> [i64; 256] {
 // selected by that flag bit. The high bit zeroes unselected positions in
 // `pshufb` / NEON `tbl`, so the two class streams can be woven with one shuffle each.
 // 8-byte entries (2 KiB total) fit one SIB-scaled load.
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const EXPAND: [i64; 256] = expand_table();
 
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 #[inline(always)]
 fn load16(bytes: &[u8], at: usize) -> Result<&[u8; 16], DecompressionError> {
     bytes
@@ -84,7 +105,14 @@ fn load16(bytes: &[u8], at: usize) -> Result<&[u8; 16], DecompressionError> {
         .ok_or(BAD)
 }
 
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 #[inline(always)]
 fn store16(bytes: &mut [u8], at: usize) -> Result<&mut [u8; 16], DecompressionError> {
     bytes
@@ -375,39 +403,204 @@ fn store_offsets_3_neon(
     vst1q_u32(d1, hi);
 }
 
+#[cfg(feature = "simd")]
+#[attune(wasm128, import_intrinsics)]
+fn load8_wasm(_t: Wasm128Token, bytes: &[u8], at: usize) -> Option<v128> {
+    let chunk = bytes.get(at..)?.first_chunk::<8>()?;
+    Some(u64x2(u64::from_le_bytes(*chunk), 0))
+}
+
+#[cfg(feature = "simd")]
+#[attune(wasm128, import_intrinsics)]
+fn load8_win_wasm<const WIN: usize, const MASK: usize>(
+    _t: Wasm128Token,
+    bytes: &[u8; WIN],
+    at: usize,
+) -> v128 {
+    const {
+        assert!(MASK + 8 <= WIN);
+    }
+    let i = at & MASK;
+    let arr = [
+        bytes[i],
+        bytes[i + 1],
+        bytes[i + 2],
+        bytes[i + 3],
+        bytes[i + 4],
+        bytes[i + 5],
+        bytes[i + 6],
+        bytes[i + 7],
+    ];
+    u64x2(u64::from_le_bytes(arr), 0)
+}
+
+#[cfg(feature = "simd")]
+#[attune(wasm128, import_intrinsics)]
+fn store8_wide_wasm(_t: Wasm128Token, dst: &mut [u8; WIDE_BUF_LEN], at: usize, v: v128) {
+    let i = at & WIDE_MASK;
+    dst[i..i + 8].copy_from_slice(&u64x2_extract_lane::<0>(v).to_le_bytes());
+}
+
+#[cfg(feature = "simd")]
+#[attune(wasm128, import_intrinsics)]
+fn expand_mask_wasm(_t: Wasm128Token, flags: u8) -> v128 {
+    u64x2(EXPAND[usize::from(flags)] as u64, 0x8080_8080_8080_8080)
+}
+
+#[cfg(feature = "simd")]
+#[attune(wasm128, import_intrinsics)]
+fn store_offsets_1_wasm(_t: Wasm128Token, out_chunk: &mut [u32; 8], b0: v128, prefix: v128) {
+    let u16_8 = u16x8_extend_low_u8x16(b0);
+    let lo = i32x4_add(u32x4_extend_low_u16x8(u16_8), prefix);
+    let hi = i32x4_add(u32x4_extend_high_u16x8(u16_8), prefix);
+    let [d0, d1] = bytemuck::cast_mut::<[u32; 8], [[u8; 16]; 2]>(out_chunk);
+    v128_store(d0, lo);
+    v128_store(d1, hi);
+}
+
+#[cfg(feature = "simd")]
+#[attune(wasm128, import_intrinsics)]
+fn store_offsets_2_wasm(
+    _t: Wasm128Token,
+    out_chunk: &mut [u32; 8],
+    b0: v128,
+    b1: v128,
+    prefix: v128,
+) {
+    let p01 = u8x16_shuffle::<0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23>(b0, b1);
+    let lo = i32x4_add(u32x4_extend_low_u16x8(p01), prefix);
+    let hi = i32x4_add(u32x4_extend_high_u16x8(p01), prefix);
+    let [d0, d1] = bytemuck::cast_mut::<[u32; 8], [[u8; 16]; 2]>(out_chunk);
+    v128_store(d0, lo);
+    v128_store(d1, hi);
+}
+
+#[cfg(feature = "simd")]
+#[attune(wasm128, import_intrinsics)]
+fn store_offsets_3_wasm(
+    _t: Wasm128Token,
+    out_chunk: &mut [u32; 8],
+    b0: v128,
+    b1: v128,
+    b2: v128,
+    prefix: v128,
+) {
+    let z = u8x16_splat(0);
+    let p01 = u8x16_shuffle::<0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23>(b0, b1);
+    let p2z = u8x16_shuffle::<0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23>(b2, z);
+    let lo = i32x4_add(u16x8_shuffle::<0, 8, 1, 9, 2, 10, 3, 11>(p01, p2z), prefix);
+    let hi = i32x4_add(
+        u16x8_shuffle::<4, 12, 5, 13, 6, 14, 7, 15>(p01, p2z),
+        prefix,
+    );
+    let [d0, d1] = bytemuck::cast_mut::<[u32; 8], [[u8; 16]; 2]>(out_chunk);
+    v128_store(d0, lo);
+    v128_store(d1, hi);
+}
+
 // Small L1-resident sliding buffer for intermediate 2-/3-byte wide planes when
 // a block contains 3-byte offsets (~1.5 KiB in Workspace, `noalias`).
 // `WIDE_CAP = 504 <= 511` so `at & WIDE_MASK == at` and `at + 8 <= 519 < 520`.
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const WIDE_CHUNK_MAX: usize = 256;
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const WIDE_CAP: usize = 504;
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const WIDE_MASK: usize = 511;
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const WIDE_BUF_LEN: usize = 520;
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const MERGE_WIN_264: usize = 264;
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const MERGE_MASK_255: usize = 255;
 
 /// Reusable scratch buffers for `merge_and_run_commands`, avoiding per-block
 /// stack zero-initialization and large struct copies.
 pub(crate) struct Workspace {
     off_buf: Box<[u32; OFF_BUF_LEN]>,
-    #[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+    #[cfg(all(
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "wasm32"
+        ),
+        feature = "simd"
+    ))]
     wide_buf: [Box<[u8; WIDE_BUF_LEN]>; 3],
-    #[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+    #[cfg(all(
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "wasm32"
+        ),
+        feature = "simd"
+    ))]
     lit_pad: Box<[u8; CMD_LIT_WIN]>,
 }
 
 pub(crate) const WORKSPACE_BYTES: usize = {
     let base = size_of::<[u32; OFF_BUF_LEN]>();
-    #[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+    #[cfg(all(
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "wasm32"
+        ),
+        feature = "simd"
+    ))]
     {
         base + size_of::<[[u8; WIDE_BUF_LEN]; 3]>() + size_of::<[u8; CMD_LIT_WIN]>()
     }
-    #[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd")))]
+    #[cfg(not(all(
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "wasm32"
+        ),
+        feature = "simd"
+    )))]
     {
         base
     }
@@ -424,23 +617,44 @@ impl Workspace {
     pub(crate) fn try_new() -> Result<Self, DecompressionError> {
         Ok(Self {
             off_buf: try_zeroed_array_box()?,
-            #[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+            #[cfg(all(
+                any(
+                    target_arch = "x86_64",
+                    target_arch = "aarch64",
+                    target_arch = "wasm32"
+                ),
+                feature = "simd"
+            ))]
             wide_buf: [
                 try_zeroed_array_box()?,
                 try_zeroed_array_box()?,
                 try_zeroed_array_box()?,
             ],
-            #[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+            #[cfg(all(
+                any(
+                    target_arch = "x86_64",
+                    target_arch = "aarch64",
+                    target_arch = "wasm32"
+                ),
+                feature = "simd"
+            ))]
             lit_pad: try_zeroed_array_box()?,
         })
     }
 }
 
-/// Resumable SIMD offset merger (shared state for AVX2 on x86_64 and NEON on
-/// aarch64): steps `f2` (into an L1-hot sliding 3-plane workspace buffer when
-/// `count3 > 0`) and `f1` (into caller-supplied `u32` lag storage) in 8-offset
-/// vector quanta, falling through to the scalar tail at block end.
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+/// Resumable SIMD offset merger (shared state for AVX2 on x86_64, NEON on
+/// aarch64, and WASM128 on wasm32): steps `f2` (into an L1-hot sliding 3-plane
+/// workspace buffer when `count3 > 0`) and `f1` (into caller-supplied `u32` lag
+/// storage) in 8-offset vector quanta, falling through to the scalar tail at block end.
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 struct OffsetMergerV3<'a> {
     low1: &'a [u8],
     low2: &'a [u8],
@@ -469,7 +683,14 @@ struct OffsetMergerV3<'a> {
     wide_buf_len: usize,
 }
 
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 impl<'a> OffsetMergerV3<'a> {
     fn new(planes: OffsetPlanes<'a>) -> Result<Self, DecompressionError> {
         let [low1, low2, high2, low3, mid3, high3, f1, f2] = planes.exact;
@@ -1339,6 +1560,406 @@ fn advance_into_neon(
     written
 }
 
+#[cfg(feature = "simd")]
+#[attune(wasm128, import_intrinsics)]
+fn ensure_wide_wasm(
+    t: Wasm128Token,
+    m: &mut OffsetMergerV3<'_>,
+    wide_buf: &mut [Box<[u8; WIDE_BUF_LEN]>; 3],
+    need_wide: usize,
+) -> bool {
+    let avail = m.wide_buf_len - m.wide_buf_pos;
+    if avail >= need_wide {
+        return true;
+    }
+    let want_more = need_wide - avail;
+    let rem_total = m.wide_count - m.wide_produced;
+    if want_more > rem_total {
+        return false;
+    }
+    let vec_avail = rem_total & !7;
+    let vec_do = want_more.next_multiple_of(8).min(vec_avail);
+    let need_space = vec_do.max(want_more);
+    if m.wide_buf_len + need_space > WIDE_CAP {
+        if avail != 0 {
+            for plane in wide_buf.iter_mut() {
+                plane.copy_within(m.wide_buf_pos..m.wide_buf_len, 0);
+            }
+        }
+        m.wide_buf_pos = 0;
+        m.wide_buf_len = avail;
+        if m.wide_buf_len + need_space > WIDE_CAP {
+            return false;
+        }
+    }
+    let steps = vec_do / 8;
+    if steps > 0 {
+        let flag_start = m.wide_produced / 8;
+        let mut out_pos = m.wide_buf_len;
+        let mut two_at = m.two_at;
+        let mut three_at = m.three_at;
+        let (p0, rest) = wide_buf.split_at_mut(1);
+        let (p1, p2) = rest.split_at_mut(1);
+        let p0 = &mut *p0[0];
+        let p1 = &mut *p1[0];
+        let p2 = &mut *p2[0];
+        let flags_slice = &m.f2[flag_start..flag_start + steps];
+        if steps <= 32
+            && let (Some(w_l2), Some(w_h2), Some(w_l3), Some(w_m3), Some(w_h3)) = (
+                m.xlow2
+                    .get(two_at..)
+                    .and_then(|s| s.first_chunk::<MERGE_WIN_264>()),
+                m.xhigh2
+                    .get(two_at..)
+                    .and_then(|s| s.first_chunk::<MERGE_WIN_264>()),
+                m.xlow3
+                    .get(three_at..)
+                    .and_then(|s| s.first_chunk::<MERGE_WIN_264>()),
+                m.xmid3
+                    .get(three_at..)
+                    .and_then(|s| s.first_chunk::<MERGE_WIN_264>()),
+                m.xhigh3
+                    .get(three_at..)
+                    .and_then(|s| s.first_chunk::<MERGE_WIN_264>()),
+            )
+        {
+            let mut o2 = 0usize;
+            let mut o3 = 0usize;
+            for &flags in flags_slice {
+                let taken = flags.count_ones() as usize;
+                let mw = expand_mask_wasm(t, flags);
+                let mn = expand_mask_wasm(t, !flags);
+                let b0 = v128_or(
+                    u8x16_swizzle(
+                        load8_win_wasm::<MERGE_WIN_264, MERGE_MASK_255>(t, w_l2, o2),
+                        mn,
+                    ),
+                    u8x16_swizzle(
+                        load8_win_wasm::<MERGE_WIN_264, MERGE_MASK_255>(t, w_l3, o3),
+                        mw,
+                    ),
+                );
+                let b1 = v128_or(
+                    u8x16_swizzle(
+                        load8_win_wasm::<MERGE_WIN_264, MERGE_MASK_255>(t, w_h2, o2),
+                        mn,
+                    ),
+                    u8x16_swizzle(
+                        load8_win_wasm::<MERGE_WIN_264, MERGE_MASK_255>(t, w_m3, o3),
+                        mw,
+                    ),
+                );
+                let b2 = u8x16_swizzle(
+                    load8_win_wasm::<MERGE_WIN_264, MERGE_MASK_255>(t, w_h3, o3),
+                    mw,
+                );
+                store8_wide_wasm(t, p0, out_pos, b0);
+                store8_wide_wasm(t, p1, out_pos, b1);
+                store8_wide_wasm(t, p2, out_pos, b2);
+                o2 += 8 - taken;
+                o3 += taken;
+                out_pos += 8;
+            }
+            two_at += o2;
+            three_at += o3;
+        } else {
+            for &flags in flags_slice {
+                let taken = flags.count_ones() as usize;
+                let mw = expand_mask_wasm(t, flags);
+                let mn = expand_mask_wasm(t, !flags);
+                let (Some(l2), Some(l3), Some(h2), Some(m3), Some(h3)) = (
+                    load8_wasm(t, m.xlow2, two_at),
+                    load8_wasm(t, m.xlow3, three_at),
+                    load8_wasm(t, m.xhigh2, two_at),
+                    load8_wasm(t, m.xmid3, three_at),
+                    load8_wasm(t, m.xhigh3, three_at),
+                ) else {
+                    return false;
+                };
+                let b0 = v128_or(u8x16_swizzle(l2, mn), u8x16_swizzle(l3, mw));
+                let b1 = v128_or(u8x16_swizzle(h2, mn), u8x16_swizzle(m3, mw));
+                let b2 = u8x16_swizzle(h3, mw);
+                store8_wide_wasm(t, p0, out_pos, b0);
+                store8_wide_wasm(t, p1, out_pos, b1);
+                store8_wide_wasm(t, p2, out_pos, b2);
+                two_at += 8 - taken;
+                three_at += taken;
+                out_pos += 8;
+            }
+        }
+        m.wide_produced += vec_do;
+        m.wide_buf_len = out_pos;
+        m.two_at = two_at;
+        m.three_at = three_at;
+    }
+
+    if vec_do < want_more {
+        while m.wide_produced < m.wide_count {
+            let idx = m.wide_produced;
+            let bit = (m.f2[idx / 8] >> (idx % 8)) & 1;
+            let dst = m.wide_buf_len;
+            if dst >= WIDE_BUF_LEN {
+                return false;
+            }
+            if bit == 0 {
+                let (Some(&lo), Some(&hi)) = (m.low2.get(m.two_at), m.high2.get(m.two_at)) else {
+                    return false;
+                };
+                wide_buf[0][dst] = lo;
+                wide_buf[1][dst] = hi;
+                wide_buf[2][dst] = 0;
+                m.two_at += 1;
+            } else {
+                let (Some(&lo), Some(&mid), Some(&hi)) = (
+                    m.low3.get(m.three_at),
+                    m.mid3.get(m.three_at),
+                    m.high3.get(m.three_at),
+                ) else {
+                    return false;
+                };
+                wide_buf[0][dst] = lo;
+                wide_buf[1][dst] = mid;
+                wide_buf[2][dst] = hi;
+                m.three_at += 1;
+            }
+            m.wide_buf_len = dst + 1;
+            m.wide_produced = idx + 1;
+        }
+    }
+    true
+}
+
+#[cfg(feature = "simd")]
+#[attune(wasm128, import_intrinsics)]
+fn advance_into_wasm(
+    t: Wasm128Token,
+    m: &mut OffsetMergerV3<'_>,
+    wide_buf: &mut [Box<[u8; WIDE_BUF_LEN]>; 3],
+    dst: &mut [u32],
+    min_produce: usize,
+) -> usize {
+    let rem = m.count - m.at;
+    let target = min_produce.min(rem);
+    if target == 0 {
+        return 0;
+    }
+    let vec_avail = rem & !7;
+    let vec_do = target.next_multiple_of(8).min(vec_avail);
+    let total_write = if vec_do >= target { vec_do } else { rem };
+    if dst.len() < total_write {
+        return usize::MAX;
+    }
+
+    let mut written = 0;
+    let prefix = u32x4_splat(PREFIX as u32);
+    let mut vec_left = vec_do;
+    while vec_left > 0 {
+        let chunk = vec_left.min(WIDE_CHUNK_MAX);
+        let steps = chunk / 8;
+        if m.wide_count == 0 {
+            let (out_chunks, _) = dst[written..written + chunk].as_chunks_mut::<8>();
+            let mut narrow_at = m.narrow_at;
+            if let Some(w_l1) = m
+                .xlow1
+                .get(narrow_at..)
+                .and_then(|s| s.first_chunk::<MERGE_WIN_264>())
+            {
+                let mut o1 = 0usize;
+                for out_chunk in out_chunks {
+                    let b0 = load8_win_wasm::<MERGE_WIN_264, MERGE_MASK_255>(t, w_l1, o1);
+                    store_offsets_1_wasm(t, out_chunk, b0, prefix);
+                    o1 += 8;
+                }
+                narrow_at += o1;
+            } else {
+                for out_chunk in out_chunks {
+                    let Some(b0) = load8_wasm(t, m.xlow1, narrow_at) else {
+                        return usize::MAX;
+                    };
+                    store_offsets_1_wasm(t, out_chunk, b0, prefix);
+                    narrow_at += 8;
+                }
+            }
+            m.narrow_at = narrow_at;
+        } else if m.count3 == 0 {
+            let flag_start = m.at / 8;
+            let (out_chunks, _) = dst[written..written + chunk].as_chunks_mut::<8>();
+            let mut narrow_at = m.narrow_at;
+            let mut wide_at = m.wide_at;
+            let flags_slice = &m.f1[flag_start..flag_start + steps];
+            if let (Some(w_l1), Some(w_l2), Some(w_h2)) = (
+                m.xlow1
+                    .get(narrow_at..)
+                    .and_then(|s| s.first_chunk::<MERGE_WIN_264>()),
+                m.xlow2
+                    .get(wide_at..)
+                    .and_then(|s| s.first_chunk::<MERGE_WIN_264>()),
+                m.xhigh2
+                    .get(wide_at..)
+                    .and_then(|s| s.first_chunk::<MERGE_WIN_264>()),
+            ) {
+                let mut o1 = 0usize;
+                let mut o2 = 0usize;
+                for (&flags, out_chunk) in flags_slice.iter().zip(out_chunks) {
+                    let taken = flags.count_ones() as usize;
+                    let mw = expand_mask_wasm(t, flags);
+                    let mn = expand_mask_wasm(t, !flags);
+                    let b0 = v128_or(
+                        u8x16_swizzle(
+                            load8_win_wasm::<MERGE_WIN_264, MERGE_MASK_255>(t, w_l1, o1),
+                            mn,
+                        ),
+                        u8x16_swizzle(
+                            load8_win_wasm::<MERGE_WIN_264, MERGE_MASK_255>(t, w_l2, o2),
+                            mw,
+                        ),
+                    );
+                    let b1 = u8x16_swizzle(
+                        load8_win_wasm::<MERGE_WIN_264, MERGE_MASK_255>(t, w_h2, o2),
+                        mw,
+                    );
+                    store_offsets_2_wasm(t, out_chunk, b0, b1, prefix);
+                    o1 += 8 - taken;
+                    o2 += taken;
+                }
+                narrow_at += o1;
+                wide_at += o2;
+            } else {
+                for (&flags, out_chunk) in flags_slice.iter().zip(out_chunks) {
+                    let taken = flags.count_ones() as usize;
+                    let mw = expand_mask_wasm(t, flags);
+                    let mn = expand_mask_wasm(t, !flags);
+                    let (Some(l1), Some(l2), Some(h2)) = (
+                        load8_wasm(t, m.xlow1, narrow_at),
+                        load8_wasm(t, m.xlow2, wide_at),
+                        load8_wasm(t, m.xhigh2, wide_at),
+                    ) else {
+                        return usize::MAX;
+                    };
+                    let b0 = v128_or(u8x16_swizzle(l1, mn), u8x16_swizzle(l2, mw));
+                    let b1 = u8x16_swizzle(h2, mw);
+                    store_offsets_2_wasm(t, out_chunk, b0, b1, prefix);
+                    narrow_at += 8 - taken;
+                    wide_at += taken;
+                }
+            }
+            m.narrow_at = narrow_at;
+            m.wide_at = wide_at;
+        } else {
+            let need_wide = chunk.min(m.wide_count - m.wide_at);
+            if !ensure_wide_wasm(t, m, wide_buf, need_wide) {
+                return usize::MAX;
+            }
+            let flag_start = m.at / 8;
+            let (out_chunks, _) = dst[written..written + chunk].as_chunks_mut::<8>();
+            let mut narrow_at = m.narrow_at;
+            let mut wide_at = m.wide_at;
+            let mut wpos = m.wide_buf_pos;
+            let wb0 = &*wide_buf[0];
+            let wb1 = &*wide_buf[1];
+            let wb2 = &*wide_buf[2];
+            let flags_slice = &m.f1[flag_start..flag_start + steps];
+            if let Some(w_l1) = m
+                .xlow1
+                .get(narrow_at..)
+                .and_then(|s| s.first_chunk::<MERGE_WIN_264>())
+            {
+                let mut o1 = 0usize;
+                for (&flags, out_chunk) in flags_slice.iter().zip(out_chunks) {
+                    let taken = flags.count_ones() as usize;
+                    let mw = expand_mask_wasm(t, flags);
+                    let mn = expand_mask_wasm(t, !flags);
+                    let b0 = v128_or(
+                        u8x16_swizzle(
+                            load8_win_wasm::<MERGE_WIN_264, MERGE_MASK_255>(t, w_l1, o1),
+                            mn,
+                        ),
+                        u8x16_swizzle(load8_win_wasm::<WIDE_BUF_LEN, WIDE_MASK>(t, wb0, wpos), mw),
+                    );
+                    let b1 =
+                        u8x16_swizzle(load8_win_wasm::<WIDE_BUF_LEN, WIDE_MASK>(t, wb1, wpos), mw);
+                    let b2 =
+                        u8x16_swizzle(load8_win_wasm::<WIDE_BUF_LEN, WIDE_MASK>(t, wb2, wpos), mw);
+                    store_offsets_3_wasm(t, out_chunk, b0, b1, b2, prefix);
+                    o1 += 8 - taken;
+                    wide_at += taken;
+                    wpos += taken;
+                }
+                narrow_at += o1;
+            } else {
+                for (&flags, out_chunk) in flags_slice.iter().zip(out_chunks) {
+                    let taken = flags.count_ones() as usize;
+                    let mw = expand_mask_wasm(t, flags);
+                    let mn = expand_mask_wasm(t, !flags);
+                    let Some(l1) = load8_wasm(t, m.xlow1, narrow_at) else {
+                        return usize::MAX;
+                    };
+                    let b0 = v128_or(
+                        u8x16_swizzle(l1, mn),
+                        u8x16_swizzle(load8_win_wasm::<WIDE_BUF_LEN, WIDE_MASK>(t, wb0, wpos), mw),
+                    );
+                    let b1 =
+                        u8x16_swizzle(load8_win_wasm::<WIDE_BUF_LEN, WIDE_MASK>(t, wb1, wpos), mw);
+                    let b2 =
+                        u8x16_swizzle(load8_win_wasm::<WIDE_BUF_LEN, WIDE_MASK>(t, wb2, wpos), mw);
+                    store_offsets_3_wasm(t, out_chunk, b0, b1, b2, prefix);
+                    narrow_at += 8 - taken;
+                    wide_at += taken;
+                    wpos += taken;
+                }
+            }
+            m.narrow_at = narrow_at;
+            m.wide_at = wide_at;
+            m.wide_buf_pos = wpos;
+        }
+        m.at += chunk;
+        written += chunk;
+        vec_left -= chunk;
+    }
+
+    if vec_do < target {
+        let tail_len = m.count - m.at;
+        if m.count3 != 0 {
+            let need_wide = tail_len.min(m.wide_count - m.wide_at);
+            if !ensure_wide_wasm(t, m, wide_buf, need_wide) {
+                return usize::MAX;
+            }
+        }
+        while m.at < m.count {
+            let idx = m.at;
+            let bit = (m.f1[idx / 8] >> (idx % 8)) & 1;
+            let value = if bit == 0 {
+                let Some(&v) = m.low1.get(m.narrow_at) else {
+                    return usize::MAX;
+                };
+                m.narrow_at += 1;
+                u32::from(v)
+            } else if m.count3 == 0 {
+                let (Some(&lo), Some(&hi)) = (m.low2.get(m.wide_at), m.high2.get(m.wide_at)) else {
+                    return usize::MAX;
+                };
+                m.wide_at += 1;
+                u32::from(lo) | (u32::from(hi) << 8)
+            } else {
+                let wpos = m.wide_buf_pos;
+                if wpos >= m.wide_buf_len {
+                    return usize::MAX;
+                }
+                let lo = u32::from(wide_buf[0][wpos]);
+                let mid = u32::from(wide_buf[1][wpos]);
+                let hi = u32::from(wide_buf[2][wpos]);
+                m.wide_buf_pos = wpos + 1;
+                m.wide_at += 1;
+                lo | (mid << 8) | (hi << 16)
+            };
+            dst[written] = value + PREFIX as u32;
+            m.at = idx + 1;
+            written += 1;
+        }
+    }
+    written
+}
+
 // Scalar oracle for unit tests comparing stepped mergers against two-pass merge.
 #[cfg(test)]
 fn merge_offsets_scalar(
@@ -1570,6 +2191,36 @@ fn count_new_commands_neon(
     Ok(count)
 }
 
+#[cfg(feature = "simd")]
+#[attune(wrap, import_intrinsics)]
+fn count_new_commands_wasm(
+    _t: Wasm128Token,
+    commands: &[u8],
+    stop: &impl Stop,
+) -> Result<usize, DecompressionError> {
+    let threshold = u8x16_splat(codebook::FIRST_NEW);
+    let mut count = 0usize;
+    for chunk in commands.chunks(4080) {
+        stop.check()?;
+        let mut acc = u8x16_splat(0);
+        let (vecs, tail) = chunk.as_chunks::<16>();
+        for bytes in vecs {
+            let mask = u8x16_ge(v128_load(bytes), threshold);
+            acc = i8x16_sub(acc, mask);
+        }
+        let s32 = u32x4_extadd_pairwise_u16x8(u16x8_extadd_pairwise_u8x16(acc));
+        count += (u32x4_extract_lane::<0>(s32)
+            + u32x4_extract_lane::<1>(s32)
+            + u32x4_extract_lane::<2>(s32)
+            + u32x4_extract_lane::<3>(s32)) as usize;
+        count += tail
+            .iter()
+            .filter(|&&code| code >= codebook::FIRST_NEW)
+            .count();
+    }
+    Ok(count)
+}
+
 fn count_new_commands_scalar(
     commands: &[u8],
     stop: &impl Stop,
@@ -1600,6 +2251,10 @@ pub(crate) fn count_new_commands(
     #[cfg(all(target_arch = "aarch64", feature = "simd"))]
     if let Some(t) = NeonToken::summon() {
         return count_new_commands_neon(t, commands, stop);
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "simd"))]
+    if let Some(t) = Wasm128Token::summon() {
+        return count_new_commands_wasm(t, commands, stop);
     }
     count_new_commands_scalar(commands, stop)
 }
@@ -1646,7 +2301,14 @@ fn copy32_witnessed_neon(_t: NeonToken, out: &mut [u8], match_at: usize, source:
     true
 }
 
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 #[cold]
 #[inline(never)]
 fn slow_literal(literals: &[u8], lit_len: usize) -> Result<(&[u8], &[u8]), DecompressionError> {
@@ -1657,27 +2319,104 @@ const INTERLEAVE_BATCH: usize = 512;
 const OFF_CAP: usize = 1040;
 const OFF_BUF_LEN: usize = OFF_CAP + 16;
 
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const CMD_QUAD: usize = 4;
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const CMD_WIN: usize = 128;
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const CMD_OFF_WIN: usize = CMD_WIN; // 128 (off_idx <= 124 => max index 127 < 128)
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const CMD_LIT_MAX_START: usize = (CMD_WIN - CMD_QUAD) * 15; // 1860 (never trips during 128 cmds)
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const CMD_LIT_WIN: usize = CMD_WIN * 15 + 16; // 1936 (1860 + 4*15 + 16 = 1936)
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const CMD_QUAD_OUT_GUARD: usize = CMD_QUAD * 63 + 32; // 284 (matches `& 63` mask bound)
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const CMD_END_MARGIN: usize = (CMD_QUAD - 1) * 47 + 1; // 142 (ensures cmd 3 starts < end)
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const CMD_OUT_32K: usize = 1 << 15;
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const CMD_OUT_64K: usize = 1 << 16;
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const CMD_OUT_256K: usize = 1 << 18;
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 const CMD_OUT_1M: usize = 1 << 20;
 
 #[cfg(feature = "simd")]
@@ -2097,7 +2836,14 @@ fn run_cmd_window_v3<const SUB: bool, const OUT_W: usize>(
     (cmd_at, off_idx, lit_at, at - out_start, distance, ok)
 }
 
-#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd"))]
+#[cfg(all(
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ),
+    feature = "simd"
+))]
 #[inline(always)]
 fn pick_win_base<const OUT_W: usize>(out_len: usize, at: usize) -> usize {
     if at <= OUT_W - CMD_QUAD_OUT_GUARD {
@@ -3437,6 +4183,514 @@ fn merge_and_run_neon<const SUB: bool, const BATCH_CAP: usize>(
     Ok(())
 }
 
+#[cfg(feature = "simd")]
+#[attune(wasm128, import_intrinsics)]
+fn copy32_witnessed_wasm(_t: Wasm128Token, out: &mut [u8], match_at: usize, source: usize) -> bool {
+    if out.len() < 32 || match_at > out.len() - 32 || match_at < 32 || source > match_at - 32 {
+        return false;
+    }
+    let (history, tail) = out.split_at_mut(match_at);
+    let Some(src) = history.get(source..).and_then(|s| s.first_chunk::<32>()) else {
+        return false;
+    };
+    let Some(dst) = tail.first_chunk_mut::<32>() else {
+        return false;
+    };
+    let [s0, s1] = bytemuck::cast_ref::<[u8; 32], [[u8; 16]; 2]>(src);
+    let (c0, c1) = (v128_load(s0), v128_load(s1));
+    let [d0, d1] = bytemuck::cast_mut::<[u8; 32], [[u8; 16]; 2]>(dst);
+    v128_store(d0, c0);
+    v128_store(d1, c1);
+    true
+}
+
+#[cfg(feature = "simd")]
+#[attune(wasm128, import_intrinsics)]
+#[cold]
+fn load_hist32_cold_wasm(_t: Wasm128Token, hist: &[u8], back: usize) -> Option<(v128, v128)> {
+    if back < 32 {
+        return None;
+    }
+    let h_at = hist.len().checked_sub(back)?;
+    let hc = hist.get(h_at..)?.first_chunk::<32>()?;
+    let [lo, hi] = bytemuck::cast_ref::<[u8; 32], [[u8; 16]; 2]>(hc);
+    Some((v128_load(lo), v128_load(hi)))
+}
+
+#[cfg(feature = "simd")]
+#[attune(wasm128, import_intrinsics)]
+#[cold]
+fn load_hist16_cold_wasm(_t: Wasm128Token, hist: &[u8], back: usize) -> Option<v128> {
+    if back < 16 {
+        return None;
+    }
+    let h_at = hist.len().checked_sub(back)?;
+    let hc = hist.get(h_at..)?.first_chunk::<16>()?;
+    Some(v128_load(hc))
+}
+
+#[cfg(feature = "simd")]
+#[attune(wasm128, import_intrinsics)]
+#[allow(clippy::too_many_arguments)]
+fn step_cmd_win_wasm<const SUB: bool, const OUT_W: usize, const K: usize>(
+    t: Wasm128Token,
+    pack16: &[u16; 256],
+    cmd: &[u8; CMD_WIN],
+    offs: &[u32; CMD_OFF_WIN],
+    lit_buf: &[u8; CMD_LIT_WIN],
+    hist: &[u8],
+    win: &mut [u8; OUT_W],
+    cmd_base: usize,
+    off_idx: &mut usize,
+    lit_at: &mut usize,
+    at: &mut usize,
+    distance: &mut usize,
+) -> bool {
+    let Some(&code) = cmd.get(cmd_base + K) else {
+        return false;
+    };
+    let pair = pack16[usize::from(code)];
+    let lit_len = usize::from(pair as u8) & 15;
+    let total = usize::from(pair >> 8) & 63;
+    let base = *at;
+    let Some(lit_chunk) = lit_buf.get(*lit_at..).and_then(|s| s.first_chunk::<16>()) else {
+        return false;
+    };
+    let literal = v128_load(lit_chunk);
+    if SUB {
+        let pred = if let Some(pred_at) = base.checked_sub(*distance) {
+            let Some(pred_chunk) = win.get(pred_at..).and_then(|s| s.first_chunk::<16>()) else {
+                return false;
+            };
+            v128_load(pred_chunk)
+        } else {
+            let Some(p) = load_hist16_cold_wasm(t, hist, *distance - base) else {
+                return false;
+            };
+            p
+        };
+        let sum = i8x16_add(pred, literal);
+        let Some(dst16) = win.get_mut(base..).and_then(|s| s.first_chunk_mut::<16>()) else {
+            return false;
+        };
+        v128_store(dst16, sum);
+    } else {
+        let Some(dst16) = win.get_mut(base..).and_then(|s| s.first_chunk_mut::<16>()) else {
+            return false;
+        };
+        v128_store(dst16, literal);
+    }
+    let is_new = code >= codebook::FIRST_NEW;
+    let Some(&sel_u32) = offs.get(*off_idx) else {
+        return false;
+    };
+    let sel = sel_u32 as usize;
+    let old_dist = *distance;
+    let mask = 0usize.wrapping_sub(usize::from(is_new));
+    let dist = old_dist ^ ((old_dist ^ sel) & mask);
+    *off_idx += usize::from(is_new);
+    let match_at = base + lit_len;
+    let (copy0, copy1) = if let Some(src_at) = match_at.checked_sub(dist) {
+        let Some(src32) = win.get(src_at..).and_then(|s| s.first_chunk::<32>()) else {
+            *off_idx -= usize::from(is_new);
+            return false;
+        };
+        let [s0, s1] = bytemuck::cast_ref::<[u8; 32], [[u8; 16]; 2]>(src32);
+        (v128_load(s0), v128_load(s1))
+    } else {
+        let Some(c) = load_hist32_cold_wasm(t, hist, dist - match_at) else {
+            *off_idx -= usize::from(is_new);
+            return false;
+        };
+        c
+    };
+    let Some(dst32) = win
+        .get_mut(match_at..)
+        .and_then(|s| s.first_chunk_mut::<32>())
+    else {
+        *off_idx -= usize::from(is_new);
+        return false;
+    };
+    let [d0, d1] = bytemuck::cast_mut::<[u8; 32], [[u8; 16]; 2]>(dst32);
+    v128_store(d0, copy0);
+    v128_store(d1, copy1);
+    *lit_at += lit_len;
+    *distance = dist;
+    *at = base + total;
+    true
+}
+
+#[cfg(feature = "simd")]
+#[attune(wrap, import_intrinsics, inline(never))]
+#[allow(clippy::too_many_arguments)]
+fn run_cmd_window_wasm<const SUB: bool, const OUT_W: usize>(
+    t: Wasm128Token,
+    cmd: &[u8; CMD_WIN],
+    offs: &[u32; CMD_OFF_WIN],
+    lit_buf: &[u8; CMD_LIT_WIN],
+    hist: &[u8],
+    win: &mut [u8; OUT_W],
+    out_start: usize,
+    out_guard: usize,
+    distance: usize,
+) -> (usize, usize, usize, usize, usize, bool) {
+    let pack16 = &codebook::COMMAND_PACK16;
+    let max_at = out_guard.min(OUT_W - CMD_QUAD_OUT_GUARD);
+    let mut cmd_at = 0usize;
+    let mut off_idx = 0usize;
+    let mut lit_at = 0usize;
+    let mut at = out_start;
+    let mut distance = distance;
+    let mut ok = true;
+    while cmd_at <= CMD_WIN - CMD_QUAD
+        && off_idx <= CMD_OFF_WIN - CMD_QUAD
+        && lit_at <= CMD_LIT_MAX_START
+        && at <= max_at
+    {
+        macro_rules! cstep {
+            ($k:literal) => {
+                if !step_cmd_win_wasm::<SUB, OUT_W, $k>(
+                    t,
+                    pack16,
+                    cmd,
+                    offs,
+                    lit_buf,
+                    hist,
+                    win,
+                    cmd_at,
+                    &mut off_idx,
+                    &mut lit_at,
+                    &mut at,
+                    &mut distance,
+                ) {
+                    cmd_at += $k;
+                    ok = false;
+                    break;
+                }
+            };
+        }
+        cstep!(0);
+        cstep!(1);
+        cstep!(2);
+        cstep!(3);
+        cmd_at += 4;
+    }
+    (cmd_at, off_idx, lit_at, at - out_start, distance, ok)
+}
+
+#[cfg(feature = "simd")]
+#[attune(wrap, import_intrinsics, inline(never))]
+#[allow(clippy::too_many_arguments)]
+fn run_cmd_tail_wasm<const SUB: bool>(
+    t: Wasm128Token,
+    cmds: &[u8],
+    off_slice: &[u32],
+    literals: &mut &[u8],
+    out: &mut [u8],
+    at: &mut usize,
+    distance: &mut usize,
+    offp: &mut usize,
+) -> Result<(), DecompressionError> {
+    let mut base = *at;
+    let mut dist = *distance;
+    let mut op = *offp;
+    let mut lits = *literals;
+    for &code in cmds {
+        let lit_len = usize::from(codebook::COMMAND_PACK[2 * usize::from(code)]);
+        let total = usize::from(codebook::COMMAND_PACK[2 * usize::from(code) + 1]);
+        let match_at = base + lit_len;
+        let next = base + total;
+        if lits.len() >= 16 {
+            let lit_len = lit_len & 15;
+            let literal = v128_load(load16(lits, 0)?);
+            if SUB {
+                let source = base.checked_sub(dist).ok_or(BAD)?;
+                let sum = i8x16_add(v128_load(load16(out, source)?), literal);
+                v128_store(store16(out, base)?, sum);
+            } else {
+                v128_store(store16(out, base)?, literal);
+            }
+            lits = &lits[lit_len..];
+        } else {
+            let (exact, rest) = slow_literal(lits, lit_len)?;
+            if SUB && lit_len != 0 {
+                let source = base.checked_sub(dist).ok_or(BAD)?;
+                let (history, tail) = out.split_at_mut(base);
+                let prediction = history.get(source..source + lit_len).ok_or(BAD)?;
+                let dst = tail.get_mut(..lit_len).ok_or(BAD)?;
+                for ((d, &p), &v) in dst.iter_mut().zip(prediction).zip(exact) {
+                    *d = p.wrapping_add(v);
+                }
+            } else {
+                let dst = out.get_mut(base..match_at).ok_or(BAD)?;
+                dst.copy_from_slice(exact);
+            }
+            lits = rest;
+        }
+
+        let is_new = code >= codebook::FIRST_NEW;
+        let selected = *off_slice.get(op).ok_or(BAD)? as usize;
+        if is_new {
+            dist = selected;
+        }
+        op += usize::from(is_new);
+
+        let source = match_at.checked_sub(dist).ok_or(BAD)?;
+        if !copy32_witnessed_wasm(t, out, match_at, source) {
+            return Err(BAD);
+        }
+        base = next;
+    }
+    *at = base;
+    *distance = dist;
+    *offp = op;
+    *literals = lits;
+    Ok(())
+}
+
+#[cfg(feature = "simd")]
+#[attune(wrap, import_intrinsics)]
+fn refill_offsets_wasm(
+    t: Wasm128Token,
+    merger: &mut OffsetMergerV3<'_>,
+    wide_buf: &mut [Box<[u8; WIDE_BUF_LEN]>; 3],
+    off_buf: &mut [u32; OFF_BUF_LEN],
+    off_pos: usize,
+    off_len: usize,
+    need: usize,
+) -> u64 {
+    let mut off_pos = off_pos;
+    let mut off_len = off_len;
+    let avail = off_len - off_pos;
+    let want_more = need - avail;
+    if off_len + want_more + 7 > OFF_CAP {
+        if avail != 0 {
+            off_buf.copy_within(off_pos..off_len, 0);
+        }
+        off_len = avail;
+        off_pos = 0;
+    }
+    let written = advance_into_wasm(t, merger, wide_buf, &mut off_buf[off_len..], want_more);
+    if written == usize::MAX {
+        return u64::MAX;
+    }
+    off_len += written;
+    if merger.is_done() {
+        off_buf[off_len] = 0;
+    }
+    (off_pos as u64) | ((off_len as u64) << 32)
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "simd"))]
+#[allow(clippy::too_many_arguments)]
+fn merge_and_run_wasm<const SUB: bool, const BATCH_CAP: usize>(
+    t: Wasm128Token,
+    planes: OffsetPlanes<'_>,
+    commands: &[u8],
+    literals: &[u8],
+    literal_len: usize,
+    out: &mut [u8],
+    at: usize,
+    end: usize,
+    repeat: &mut usize,
+    ws: &mut Workspace,
+    stop: &impl Stop,
+) -> Result<(), DecompressionError> {
+    const {
+        assert!(BATCH_CAP >= 1 && BATCH_CAP + 8 <= OFF_CAP);
+    }
+    let mut merger = OffsetMergerV3::new(planes)?;
+    let total_offsets = merger.total();
+    let (out, mut at, end) = command_window(out, at, end);
+    let mut literals = literals;
+    let literals_start = literals.len();
+    let mut distance = *repeat;
+    let mut remaining = commands;
+
+    let off_buf = &mut *ws.off_buf;
+    let wide_buf = &mut ws.wide_buf;
+    let lit_pad = &mut *ws.lit_pad;
+    let mut off_pos = 0usize;
+    let mut off_len = 0usize;
+    let mut consumed_offsets = 0usize;
+    let mut lit_pad_filled = false;
+    const MAX_COMMAND_OUT: usize = 15 + 32;
+
+    while !remaining.is_empty() {
+        stop.check()?;
+        if at >= end {
+            return Err(BAD);
+        }
+        let mut outer_want = ((end - at) / MAX_COMMAND_OUT + 1)
+            .min(remaining.len())
+            .min(4096);
+        if outer_want < remaining.len() && outer_want >= CMD_WIN {
+            outer_want &= !(CMD_WIN - 1);
+        }
+
+        let mut chunk = &remaining[..outer_want];
+        while !chunk.is_empty() {
+            let sub = chunk.len().min(BATCH_CAP);
+            let rem_offsets = total_offsets - consumed_offsets;
+            let need = sub.min(rem_offsets);
+            if off_len - off_pos < need {
+                let packed =
+                    refill_offsets_wasm(t, &mut merger, wide_buf, off_buf, off_pos, off_len, need);
+                if packed == u64::MAX {
+                    return Err(BAD);
+                }
+                off_pos = packed as u32 as usize;
+                off_len = (packed >> 32) as usize;
+            }
+            let mut sub_slice = &chunk[..sub];
+
+            while sub_slice.len() >= CMD_WIN
+                && distance >= PREFIX
+                && end.saturating_sub(at) >= CMD_END_MARGIN
+            {
+                let rem_now = total_offsets - consumed_offsets;
+                if off_pos + CMD_OFF_WIN > OFF_BUF_LEN {
+                    let avail = off_len - off_pos;
+                    if avail != 0 {
+                        off_buf.copy_within(off_pos..off_len, 0);
+                    }
+                    off_len = avail;
+                    off_pos = 0;
+                }
+                if off_len - off_pos < CMD_OFF_WIN {
+                    let pad_end = (off_pos + CMD_OFF_WIN).min(OFF_BUF_LEN);
+                    off_buf[off_len..pad_end].fill(PREFIX as u32);
+                }
+                let Some(cmd_arr) = sub_slice.first_chunk::<CMD_WIN>() else {
+                    break;
+                };
+                let Some(off_arr) = off_buf
+                    .get(off_pos..)
+                    .and_then(|s| s.first_chunk::<CMD_OFF_WIN>())
+                else {
+                    break;
+                };
+                let lit_ref: &[u8; CMD_LIT_WIN] =
+                    if let Some(l) = literals.first_chunk::<CMD_LIT_WIN>() {
+                        l
+                    } else {
+                        let n = literals.len();
+                        if !lit_pad_filled || n > 0 {
+                            lit_pad[..n].copy_from_slice(literals);
+                            if !lit_pad_filled {
+                                lit_pad[n..].fill(0);
+                                lit_pad_filled = true;
+                            }
+                        }
+                        &*lit_pad
+                    };
+                let end_guard = end - CMD_END_MARGIN;
+                macro_rules! run_tier {
+                    ($w:expr) => {{
+                        let wb = pick_win_base::<$w>(out.len(), at);
+                        let (hist, rest) = out.split_at_mut(wb);
+                        if let Some(win) = rest.first_chunk_mut::<$w>() {
+                            run_cmd_window_wasm::<SUB, $w>(
+                                t,
+                                cmd_arr,
+                                off_arr,
+                                lit_ref,
+                                hist,
+                                win,
+                                at - wb,
+                                end_guard - wb,
+                                distance,
+                            )
+                        } else {
+                            break;
+                        }
+                    }};
+                }
+                let (dc, doff, dlit, dout, next_dist, ok) = if out.len() >= CMD_OUT_1M {
+                    run_tier!(CMD_OUT_1M)
+                } else if out.len() >= CMD_OUT_256K {
+                    run_tier!(CMD_OUT_256K)
+                } else if out.len() >= CMD_OUT_64K {
+                    run_tier!(CMD_OUT_64K)
+                } else if out.len() >= CMD_OUT_32K {
+                    run_tier!(CMD_OUT_32K)
+                } else {
+                    break;
+                };
+
+                if dlit > literals.len() || doff > rem_now {
+                    return Err(BAD);
+                }
+                literals = &literals[dlit..];
+                at += dout;
+                distance = next_dist;
+                off_pos += doff;
+                consumed_offsets += doff;
+                sub_slice = &sub_slice[dc..];
+                if !ok {
+                    if sub_slice.is_empty() {
+                        break;
+                    }
+                    let rem_step = total_offsets - consumed_offsets;
+                    let mut offp = off_pos;
+                    run_cmd_tail_wasm::<SUB>(
+                        t,
+                        &sub_slice[..1],
+                        &off_buf[..=off_len],
+                        &mut literals,
+                        out,
+                        &mut at,
+                        &mut distance,
+                        &mut offp,
+                    )?;
+                    let used = offp - off_pos;
+                    if used > rem_step {
+                        return Err(BAD);
+                    }
+                    off_pos = offp;
+                    consumed_offsets += used;
+                    sub_slice = &sub_slice[1..];
+                } else if dc == 0 {
+                    break;
+                }
+            }
+
+            if !sub_slice.is_empty() {
+                let rem_tail = total_offsets - consumed_offsets;
+                let mut offp = off_pos;
+                run_cmd_tail_wasm::<SUB>(
+                    t,
+                    sub_slice,
+                    &off_buf[..=off_len],
+                    &mut literals,
+                    out,
+                    &mut at,
+                    &mut distance,
+                    &mut offp,
+                )?;
+                let used = offp - off_pos;
+                if used > rem_tail {
+                    return Err(BAD);
+                }
+                consumed_offsets += used;
+                off_pos = offp;
+            }
+            chunk = &chunk[sub..];
+        }
+        remaining = &remaining[outer_want..];
+    }
+    if at != end
+        || literals_start - literals.len() != literal_len
+        || consumed_offsets != total_offsets
+        || !merger.is_done()
+        || off_pos != off_len
+    {
+        return Err(BAD);
+    }
+    *repeat = distance;
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn merge_and_run_commands<const SUB: bool>(
     planes: OffsetPlanes<'_>,
@@ -3469,6 +4723,22 @@ pub(crate) fn merge_and_run_commands<const SUB: bool>(
     #[cfg(all(target_arch = "aarch64", feature = "simd"))]
     if let Some(t) = NeonToken::summon() {
         return merge_and_run_neon::<SUB, INTERLEAVE_BATCH>(
+            t,
+            planes,
+            commands,
+            literals,
+            literal_len,
+            out,
+            at,
+            end,
+            repeat,
+            ws,
+            stop,
+        );
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "simd"))]
+    if let Some(t) = Wasm128Token::summon() {
+        return merge_and_run_wasm::<SUB, INTERLEAVE_BATCH>(
             t,
             planes,
             commands,
