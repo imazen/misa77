@@ -57,6 +57,10 @@ jobs:
         run: cargo test --no-default-features --features alloc,compress,simd
       - name: Test std + compress + simd (AVX2, no avx512)
         run: cargo test --no-default-features --features std,compress,simd
+      - name: Test Heavy decode tiers
+        run: |
+          cargo test --features heavy-batched
+          cargo test --features heavy-windowed
       - name: Test experimental asm-commands and forbid-unsafe override
         run: |
           cargo test --features asm-commands

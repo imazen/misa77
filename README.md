@@ -57,7 +57,7 @@ assert_eq!(&output[..outcome.output_written], data);
 
 ## Where misa77 fits
 
-`misa77` occupies a distinct region of the **Decode Speed × Compressed Size** Pareto front — delivering multi-GB/s decoding in pure `#![forbid(unsafe_code)]` Rust (`4.6–16.2 GB/s` on x86-64 Zen 4; `4.5–27.3 GB/s` on ARM64 Apple Silicon across Entropy, Heavy, and Light) at sizes tighter than LZ4 — in exchange for slower encoding than [`zstd`](https://crates.io/crates/zstd) and [`lz4_flex`](https://crates.io/crates/lz4_flex).
+`misa77` occupies a distinct region of the **Decode Speed × Compressed Size** Pareto front — delivering multi-GB/s decoding in pure `#![forbid(unsafe_code)]` Rust (`4.6–16.2 GB/s` on x86-64 Zen 4; `4.5–27.3 GB/s` on ARM64 Apple Silicon across Entropy, Heavy, and Light) at sizes tighter than LZ4 — in exchange for slower encoding than [`zstd`](https://crates.io/crates/zstd) and [`lz4_flex`](https://crates.io/crates/lz4_flex). These figures reflect the `heavy-windowed` tier for Heavy streams.
 
 - **Great fit:** Read-heavy caches, immutable assets, image/tile planes, IPC payloads decoded many times, or anywhere decompression latency and memory safety matter most (past roughly 8–20 reads per write, faster decode repays the encode cost).
 - **Prefer peers when:** Write-once/read-once streaming or maximum encode throughput is the bottleneck (`lz4_flex` and `zstd` fast levels excel at Encode Speed × Size), or when standard framing interoperability (`zstd` RFC 8878 / `zenflate` gzip/zlib) is required.
@@ -65,7 +65,7 @@ assert_eq!(&output[..outcome.output_written], data);
 <!-- crates.io:skip-start -->
 ## Benchmarks
 
-Measured with paired interleaved [`zenbench`](https://github.com/imazen/zenbench) runs on Linux x86-64 (Ryzen 9 7900X, pinned core, pre-faulted buffers, equal-allocation arms, no `-C target-cpu=native`), comparing pure-Rust `misa77` (`forbid-unsafe` and opt-in `unsafe-asm`) against upstream C++ `libmisa77.a` v0.9.0, `lz4_flex` `0.14.2`, and C `libzstd` `1.6.0` (including fast levels `-3` and `-1`):
+Measured with paired interleaved [`zenbench`](https://github.com/imazen/zenbench) runs on Linux x86-64 (Ryzen 9 7900X, pinned core, pre-faulted buffers, equal-allocation arms, no `-C target-cpu=native`), comparing pure-Rust `misa77` (`forbid-unsafe` and opt-in `unsafe-asm`) against upstream C++ `libmisa77.a` v0.9.0, `lz4_flex` `0.14.2`, and C `libzstd` `1.6.0` (including fast levels `-3` and `-1`). The Heavy results used the paths now selected by `heavy-windowed`.
 
 ![Linked-axis Decode vs Encode Pareto comparison colored by safety level showing misa77 owning the high-speed Decode x Size Pareto frontier while zstd and lz4_flex lead Encode x Size](https://raw.githubusercontent.com/imazen/misa77/main/benchmarks/charts/pareto_tradeoff.svg)
 
@@ -117,10 +117,15 @@ Select a mode with `Compressor::with_mode(CompressionMode::...)` or by upstream 
 | `compress` | yes | `Compressor`, `CompressionMode`, and `compress` (implies `alloc`) |
 | `simd` | yes | Runtime-dispatched AVX2, NEON, and WASM128 kernels via `archmage`/`magetypes` |
 | `avx512` | yes | Runtime-dispatched safe AVX-512 (x86-64-v4) kernels (implies `simd`) |
+| `heavy-batched` | no | Add Heavy's eight-token decode groups |
+| `heavy-windowed` | no | Add Heavy's specialized fixed-window decode loops (implies `heavy-batched`) |
 | `unchecked` | no | Experimental x86-64 bounds-check-elided Entropy paths (implies `alloc`, `simd`) |
 | `asm` | no | Experimental x86-64 naked-asm 12-lane Huffman kernel (implies `unchecked`) |
 | `asm-commands` | no | Experimental x86-64 naked-asm Entropy command-replay kernels (implies `asm`) |
 | `forbid-unsafe` | no | Overrides `unchecked`/`asm`/`asm-commands` and restores `#![forbid(unsafe_code)]` |
+
+Heavy defaults to the single-token fast loop for smaller linked builds. All
+tiers decode the same Heavy streams, including HeavyOptimal output.
 
 Minimal builds:
 

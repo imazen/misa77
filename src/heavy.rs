@@ -948,8 +948,9 @@ fn run_block_body<const SMALL_BOOK: bool>(
 
     let mut groups_total = 0u32;
     loop {
-        if let (Some(cp_lim), Some(op_lim), Some(lp_lim), Some(out_guard)) =
-            (cp_lim, op_lim, lp_lim, out_guard)
+        if cfg!(feature = "heavy-batched")
+            && let (Some(cp_lim), Some(op_lim), Some(lp_lim), Some(out_guard)) =
+                (cp_lim, op_lim, lp_lim, out_guard)
         {
             let mut c = cur.cp;
             let mut o = cur.op;
@@ -1399,7 +1400,7 @@ fn decode_impl<const SMALL_BOOK: bool>(
             // First runs prefix mode (`WITH_HIST = false`, zero history overhead)
             // for `cur.out <= OUT_W - PFX_QUAD_OUT`, then sliding mode (`WITH_HIST = true`)
             // up to `out_lim - 252`.
-            if cur.has_repeat {
+            if cfg!(feature = "heavy-windowed") && cur.has_repeat {
                 macro_rules! run_window_tier {
                     ($win_sz:expr, $with_hist:expr) => {
                         loop {
@@ -1450,8 +1451,7 @@ fn decode_impl<const SMALL_BOOK: bool>(
                 }
             }
 
-            // 2. General 8-token group + single-token fast loop (for `out >= OUT_WIN_*`,
-            // small blocks, and tails).
+            // 2. General single-token fast loop, with optional eight-token groups.
             if cur.has_repeat {
                 loop {
                     stop.check()?;

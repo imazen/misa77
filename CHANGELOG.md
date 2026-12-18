@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 *(None.)*
 
+### Changed
+
+- Heavy decoding defaults to the single-token fast loop for smaller linked
+  builds. Enable `heavy-batched` for eight-token groups or `heavy-windowed`
+  for both the groups and the fixed-window loops. Every tier supports both
+  Heavy codebooks, including streams encoded with HeavyOptimal.
+
 ## [0.1.3] - 2026-12-14
 
 ### Added

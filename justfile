@@ -13,6 +13,8 @@ test-all-tiers:
     cargo test --no-default-features --features alloc,compress
     cargo test --no-default-features --features alloc,compress,simd
     cargo test --no-default-features --features std,compress,simd
+    cargo test --features heavy-batched
+    cargo test --features heavy-windowed
     cargo test --features unchecked
     cargo test --features asm
     cargo test --features asm-commands
