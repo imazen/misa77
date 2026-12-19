@@ -23,6 +23,15 @@ cargo run --bin render_charts -- \
   --html /tmp/misa77-charts.html
 ```
 
+## 0.2.0 release comparison
+
+`baseline.csv` compares the default 0.2.0 decoder with registry 0.1.3 on
+Linux x86-64 (Ryzen 9 7900X, pinned core). Each arm decoded the same 20 inputs
+at all ten encoder modes and verified every output byte. The inputs were
+12 Silesia samples and eight photo and screenshot pixel planes. Zenbench ran
+five independent processes with twelve rounds each. Resource noise prevented
+a confirmation verdict, so the snapshot records exploratory timings.
+
 ## Saved Data (Chart-Ready)
 
 - **`pareto_2026-12-08.json`** (29 KB) — Deduplicated chart-ready JSON (`misa77-pareto-v1`) with provenance, testbed, `evidence_sha256` links, and 122 unique `(workload, codec, safety, simd, alloc_bucket, level)` points pairing encode and decode medians, MAD %, and round counts (including fast `zstd -3/-1` and decode timings across all 10 `misa77` modes).

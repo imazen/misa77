@@ -1,0 +1,24 @@
+# zenbench-snapshot-v1 evidence_sha256=e6afb67e9f03ba5ecd683cedbb91edd847e22d5a5ea535a2c2826282469788dc
+# usage={"compare":["zenbench","compare","<BASELINE>",".zenbench/data/objects/e6afb67e9f03ba5ecd683cedbb91edd847e22d5a5ea535a2c2826282469788dc.json.gz"],"compare_exit":{"0":"confirmed non-inferiority","1":"confirmed regression","2":"invalid or inconclusive"},"decode":["zenbench","read",".zenbench/data/objects/e6afb67e9f03ba5ecd683cedbb91edd847e22d5a5ea535a2c2826282469788dc.json.gz","--format","json"],"read":["zenbench","read",".zenbench/data/objects/e6afb67e9f03ba5ecd683cedbb91edd847e22d5a5ea535a2c2826282469788dc.json.gz","--format","llm"],"syntax":"command argument arrays; replace <BASELINE> with a saved JSON/gzip/reference path; <INPUT> denotes a filesystem path that is not UTF-8"}
+# context={"cpu_class":"capacity1024_l332768K","cpu_set":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],"execution":{"binary_sha256":"41fbf386aede026246c3fc1887206df76da3d9b0302fb07e12c9d46723f80173","confidence":0.95,"margin_pct":10.0,"mode":"confirm","scope":null,"workload_id":"misa77-release-silesia-clic-screens-20"},"testbed":{"arch":"x86_64","cpu_model":"AMD Ryzen 9 7900X 12-Core Processor","logical_cores":24,"os":"linux","physical_cores":12}}
+group,benchmark,mean_ns,mad_ns,n,scope,unreliable,mode,baseline,change_pct,lo_pct,hi_pct,verdict
+heavy,0.1.3,1393382.4916666667,11925.107774999655,5,aggregate,true,confirm,,,,,unconfirmed
+heavy,0.2.0,2229379.725,14495.009549999999,5,aggregate,true,confirm,,,,,unconfirmed
+l1,0.1.3,1355176.35,262496.43035000045,5,aggregate,true,confirm,,,,,unconfirmed
+l1,0.2.0,1471711.0166666668,179805.15664999976,5,aggregate,true,confirm,,,,,unconfirmed
+l11,0.1.3,2988259.9499999997,20172.74979999954,5,aggregate,true,confirm,,,,,unconfirmed
+l11,0.2.0,2988691.15,34771.04715000069,5,aggregate,true,confirm,,,,,unconfirmed
+l12,0.1.3,3084133.4,13347.60070000023,5,aggregate,true,confirm,,,,,unconfirmed
+l12,0.2.0,3081236.9,15534.559250000459,5,aggregate,true,confirm,,,,,unconfirmed
+l13,0.1.3,2961387.933333333,44622.18285,5,aggregate,true,confirm,,,,,unconfirmed
+l13,0.2.0,2979689.6166666667,26245.85005000023,5,aggregate,true,confirm,,,,,unconfirmed
+l2,0.1.3,966301.3077777778,11208.604259999793,5,aggregate,true,confirm,,,,,unconfirmed
+l2,0.2.0,1000451.9933333334,13072.751370000104,5,aggregate,true,confirm,,,,,unconfirmed
+l3,0.1.3,845039.6269444444,6861.571640000149,5,aggregate,true,confirm,,,,,unconfirmed
+l3,0.2.0,842395.5352777778,5383.386493333375,5,aggregate,true,confirm,,,,,unconfirmed
+l4,0.1.3,1302503.1694444444,552.3302750001151,5,aggregate,true,confirm,,,,,unconfirmed
+l4,0.2.0,1261522.9916666667,6202.271774999999,5,aggregate,true,confirm,,,,,unconfirmed
+l5,0.1.3,1203236.5916666666,4994.6014124996545,5,aggregate,true,confirm,,,,,unconfirmed
+l5,0.2.0,1227670.2041666666,4021.5524999996546,5,aggregate,true,confirm,,,,,unconfirmed
+l6,0.1.3,1072783.5944444444,7115.2033166671645,5,aggregate,true,confirm,,,,,unconfirmed
+l6,0.2.0,1505341.0055555555,10977.54105,5,aggregate,true,confirm,,,,,unconfirmed

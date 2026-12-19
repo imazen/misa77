@@ -3,7 +3,7 @@
 # <img src="https://raw.githubusercontent.com/imazen/misa77/main/assets/icon.svg" width="32" height="32" align="absmiddle" alt=""> misa77
 
 
-Pure-Rust lossless decompression and compression for all three [misa77](https://github.com/welcome-to-the-sunny-side/misa77) v0.9.0 stream formats (**Light**, **Heavy**, and **Entropy**), designed for ultra-fast safe decoding on read-heavy workloads.
+Pure-Rust lossless decompression and compression for all three [misa77](https://github.com/welcome-to-the-sunny-side/misa77) v0.9.0 stream formats (**Light**, **Heavy**, and **Entropy**), built for fast, memory-safe decoding on read-heavy workloads.
 
 `no_std` (zero-alloc Light & Heavy decode) · `#![forbid(unsafe_code)]` default · MSRV 1.89 · x86-64 (AVX2 / AVX-512) / aarch64 (NEON) / wasm32 SIMD · `enough::Stop` cancellation · MIT OR Apache-2.0
 
@@ -11,7 +11,7 @@ Pure-Rust lossless decompression and compression for all three [misa77](https://
 
 ```toml
 [dependencies]
-misa77 = "0.1.3"
+misa77 = "0.2.0"
 ```
 
 One-shot compression and bomb-safe bounded decompression (`compress` / `alloc`, default-enabled):
@@ -113,18 +113,23 @@ Use the default single-token Heavy loop for the smallest linked code. Enable
 `heavy-batched` for faster decode with a small code-size increase, or
 `heavy-windowed` for the fixed-window fast paths. All three tiers decode
 both Heavy codebooks and HeavyOptimal output without heap allocation.
+Enable `heavy-windowed` when upgrading from 0.1 if you want the fixed-window
+decode path used by that release.
+
+The experimental 0.1 feature names `unchecked`, `asm`, and `asm-commands`
+now have the `__` prefix. For example, use `__asm-commands` in Cargo feature lists.
 
 With Cargo's default features off, enable only the capabilities you need.
 
 ```toml
 # Zero-alloc no_std Light + Heavy decoder (only `enough`, zero proc-macros):
-misa77 = { version = "0.1.3", default-features = false }
+misa77 = { version = "0.2.0", default-features = false }
 
 # no_std + alloc all-formats scalar decoder (zero proc-macros):
-misa77 = { version = "0.1.3", default-features = false, features = ["alloc"] }
+misa77 = { version = "0.2.0", default-features = false, features = ["alloc"] }
 
 # Decode and encode with SIMD. Set +simd128 when targeting Wasm.
-misa77 = { version = "0.1.3", default-features = false, features = ["alloc", "compress", "simd"] }
+misa77 = { version = "0.2.0", default-features = false, features = ["alloc", "compress", "simd"] }
 ```
 
 ### Production Supply Chain
