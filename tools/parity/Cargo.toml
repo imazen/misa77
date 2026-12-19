@@ -12,7 +12,7 @@ publish = false
 [features]
 default = ["misa77-forbid-unsafe"]
 misa77-forbid-unsafe = ["misa77/forbid-unsafe"]
-misa77-asm = ["misa77/asm-commands"]
+misa77-asm = ["misa77/__asm-commands"]
 
 [dependencies]
 misa77 = { path = "../..", default-features = false, features = ["std", "compress", "simd", "avx512"] }

@@ -57,16 +57,22 @@ jobs:
         run: cargo test --no-default-features --features alloc,compress,simd
       - name: Test std + compress + simd (AVX2, no avx512)
         run: cargo test --no-default-features --features std,compress,simd
-      - name: Test experimental asm-commands and forbid-unsafe override
+      - name: Test Heavy decode tiers
         run: |
-          cargo test --features asm-commands
-          cargo test --features asm-commands,forbid-unsafe
+          cargo test --features heavy-batched
+          cargo test --features heavy-windowed
+          cargo test --no-default-features --features heavy-batched
+      - name: Test experimental __asm-commands and forbid-unsafe override
+        run: |
+          cargo test --features __asm-commands
+          cargo test --features __asm-commands,forbid-unsafe
       - name: Check wasm32-unknown-unknown (no_std, alloc, simd128)
         run: |
           cargo check --target wasm32-unknown-unknown --no-default-features
+          cargo check --target wasm32-unknown-unknown --no-default-features --features heavy-windowed
           cargo check --target wasm32-unknown-unknown --no-default-features --features alloc,compress,simd
           RUSTFLAGS="-C target-feature=+simd128" cargo check --target wasm32-unknown-unknown --no-default-features --features alloc,compress,simd
-          cargo check --target wasm32-unknown-unknown --features asm-commands,forbid-unsafe
+          cargo check --target wasm32-unknown-unknown --features __asm-commands,forbid-unsafe
 
   test-i686:
     name: Test (i686-unknown-linux-gnu)
@@ -118,7 +124,7 @@ jobs:
         env:
           MISA77_CPP_DIR: ${{ github.workspace }}/upstream-cpp
         run: cargo run --release --manifest-path tools/parity/Cargo.toml
-      - name: Run bidirectional C++<->Rust parity (x86-64 asm-commands)
+      - name: Run bidirectional C++<->Rust parity (x86-64 __asm-commands)
         if: matrix.os == 'ubuntu-latest'
         env:
           MISA77_CPP_DIR: ${{ github.workspace }}/upstream-cpp
@@ -137,8 +143,9 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --no-default-features -- -D warnings
       - run: cargo clippy --all-targets --no-default-features --features alloc -- -D warnings
-      - run: cargo clippy --all-targets --features asm-commands -- -D warnings
-      - run: cargo clippy --all-targets --features asm-commands,forbid-unsafe -- -D warnings
+      - run: cargo clippy --all-targets --features heavy-windowed -- -D warnings
+      - run: cargo clippy --all-targets --features __asm-commands -- -D warnings
+      - run: cargo clippy --all-targets --features __asm-commands,forbid-unsafe -- -D warnings
 
   fmt:
     name: Format

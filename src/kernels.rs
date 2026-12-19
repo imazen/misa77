@@ -3161,11 +3161,11 @@ fn merge_and_run_scalar<const SUB: bool, const BATCH_CAP: usize>(
     Ok(())
 }
 
-// Experimental naked x86_64 command batch kernels behind `asm-commands`.
+// Experimental naked x86_64 command batch kernels behind `__asm-commands`.
 #[cfg(all(
     target_arch = "x86_64",
     feature = "simd",
-    feature = "asm-commands",
+    feature = "__asm-commands",
     not(feature = "forbid-unsafe")
 ))]
 #[repr(C)]
@@ -3185,7 +3185,7 @@ struct CommandBatch {
 #[cfg(all(
     target_arch = "x86_64",
     feature = "simd",
-    feature = "asm-commands",
+    feature = "__asm-commands",
     not(feature = "forbid-unsafe")
 ))]
 const _: () = {
@@ -3204,7 +3204,7 @@ const _: () = {
 #[cfg(all(
     target_arch = "x86_64",
     feature = "simd",
-    feature = "asm-commands",
+    feature = "__asm-commands",
     not(feature = "forbid-unsafe")
 ))]
 #[unsafe(naked)]
@@ -3355,7 +3355,7 @@ unsafe extern "C" fn commands_batch_naked(params: *mut CommandBatch) -> u64 {
 #[cfg(all(
     target_arch = "x86_64",
     feature = "simd",
-    feature = "asm-commands",
+    feature = "__asm-commands",
     not(feature = "forbid-unsafe")
 ))]
 #[unsafe(naked)]
@@ -3563,7 +3563,7 @@ fn refill_offsets_v3(
 
 #[cfg(all(
     feature = "simd",
-    feature = "unchecked",
+    feature = "__unchecked",
     not(feature = "forbid-unsafe")
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -3605,7 +3605,7 @@ fn merge_and_run_unchecked_chunk_v3<const SUB: bool, const BATCH_CAP: usize>(
                 *off_len = (packed >> 32) as usize;
             }
             let off_before = *off_pos;
-            #[cfg(all(feature = "asm-commands", not(feature = "forbid-unsafe")))]
+            #[cfg(all(feature = "__asm-commands", not(feature = "forbid-unsafe")))]
             {
                 let mut params = CommandBatch {
                     cmdp: chunk.as_ptr(),
@@ -3632,7 +3632,7 @@ fn merge_and_run_unchecked_chunk_v3<const SUB: bool, const BATCH_CAP: usize>(
                 nd = params.nd as isize;
                 *off_pos = params.offidx as usize;
             }
-            #[cfg(any(not(feature = "asm-commands"), feature = "forbid-unsafe"))]
+            #[cfg(any(not(feature = "__asm-commands"), feature = "forbid-unsafe"))]
             {
                 let mut offp = *off_pos;
                 let off_ptr = off_buf.as_ptr();
@@ -3732,7 +3732,7 @@ fn merge_and_run_v3<const SUB: bool, const BATCH_CAP: usize>(
         if outer_want < remaining.len() && outer_want >= CMD_WIN {
             outer_want &= !(CMD_WIN - 1);
         }
-        #[cfg(all(feature = "unchecked", not(feature = "forbid-unsafe")))]
+        #[cfg(all(feature = "__unchecked", not(feature = "forbid-unsafe")))]
         let (outer_batch, len_fast) = {
             let clamp = (out.len().saturating_sub(at + 32)) / MAX_COMMAND_OUT;
             if clamp > 0 {
@@ -3744,12 +3744,12 @@ fn merge_and_run_v3<const SUB: bool, const BATCH_CAP: usize>(
                 )
             }
         };
-        #[cfg(any(not(feature = "unchecked"), feature = "forbid-unsafe"))]
+        #[cfg(any(not(feature = "__unchecked"), feature = "forbid-unsafe"))]
         let (outer_batch, len_fast) = (outer_want, false);
 
         let mut chunk = &remaining[..outer_batch];
         if len_fast {
-            #[cfg(all(feature = "unchecked", not(feature = "forbid-unsafe")))]
+            #[cfg(all(feature = "__unchecked", not(feature = "forbid-unsafe")))]
             merge_and_run_unchecked_chunk_v3::<SUB, BATCH_CAP>(
                 t,
                 &mut merger,
@@ -5871,7 +5871,7 @@ mod tests {
                 None,
                 None,
             );
-            #[cfg(any(not(feature = "unchecked"), feature = "forbid-unsafe"))]
+            #[cfg(any(not(feature = "__unchecked"), feature = "forbid-unsafe"))]
             if valid.literal_len > 4 {
                 verify_block_against_oracle::<false>(
                     valid,
@@ -6000,7 +6000,7 @@ mod tests {
     test,
     target_arch = "x86_64",
     feature = "simd",
-    feature = "asm-commands",
+    feature = "__asm-commands",
     not(feature = "forbid-unsafe")
 ))]
 mod asm_proof {

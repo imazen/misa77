@@ -1,8 +1,8 @@
 //! Pure-Rust misa77 Heavy stream (`0x01` / `0x05`) decoder and encoder.
 //!
-//! Decoder requires zero heap allocation (`no_std` without `alloc`) and is
-//! `#![forbid(unsafe_code)]`. Uses fixed-size array window borrowing over
-//! 16-token unrolled groups so LLVM elides bounds checks in safe Rust.
+//! The decoder needs no heap allocation. The default fast loop processes one
+//! token at a time. The optional batched and fixed-window loops borrow
+//! fixed-size arrays to amortize bounds checks.
 //!
 //! Codebooks and wire format based on upstream misa77 v0.9.0 (`8d437fe4`),
 //! `src/codebook.h`, `src/format.h`, and `src/decompressor_zoo/heavy_safe_dimpl.h`.
@@ -851,7 +851,8 @@ fn run_window_fixed_scalar<const SMALL_BOOK: bool, const OUT_W: usize, const WIT
 /// per 8 tokens.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn step_group<const SMALL_BOOK: bool, const K: usize>(
+fn step_group<const K: usize>(
+    pack: &[u64; CODEBOOK_SIZE],
     cmd_g: &[u8; GROUP_CMD],
     off_g: &[u8; GROUP_OFF],
     lit_g: &[u8; GROUP_LIT],
@@ -862,11 +863,6 @@ fn step_group<const SMALL_BOOK: bool, const K: usize>(
     delta: &mut usize,
     v: &mut u32,
 ) -> bool {
-    let pack = if SMALL_BOOK {
-        &TABLES_S.pack
-    } else {
-        &TABLES_A.pack
-    };
     let p = pack[usize::from(cmd_g[K])];
     let mask = p as u32;
     let Some(off_bytes) = load_arr::<4>(off_g, *dop) else {
@@ -876,13 +872,7 @@ fn step_group<const SMALL_BOOK: bool, const K: usize>(
     if unlikely((mask as i32) < 0) {
         return false;
     }
-    let next_v = if SMALL_BOOK {
-        (if mask != 0 { masked } else { *v }) & 0xffff
-    } else if mask != 0 {
-        masked
-    } else {
-        *v
-    };
+    let next_v = if mask != 0 { masked } else { *v };
     let dis = (next_v as usize) + MIN_DIS;
     let hi = (p >> 32) as usize;
     let ob = hi & MAX_MASK_OB;
@@ -926,7 +916,8 @@ enum RunExit {
 
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn run_block_body<const SMALL_BOOK: bool>(
+fn run_block_body(
+    tables: &DecodeTables,
     src: &[u8],
     dst: &mut [u8],
     cp_end: usize,
@@ -935,8 +926,9 @@ fn run_block_body<const SMALL_BOOK: bool>(
     out_lim: usize,
     cur: &mut BlockCursor,
 ) -> Result<RunExit, DecompressionError> {
-    let tables = if SMALL_BOOK { &TABLES_S } else { &TABLES_A };
-    let pack = if SMALL_BOOK { &PACK_S } else { &PACK_A };
+    // Both codebooks use this runner. The entry mask bounds a new offset to
+    // its encoded width, and the cursor retains that value for repeat tokens.
+    let pack = &tables.pack;
     let cp_lim = cp_end.min(src.len()).checked_sub(GROUP_CMD);
     let op_lim = src.len().checked_sub(GROUP_OFF);
     let lp_lim = src.len().checked_sub(GROUP_LIT);
@@ -948,8 +940,9 @@ fn run_block_body<const SMALL_BOOK: bool>(
 
     let mut groups_total = 0u32;
     loop {
-        if let (Some(cp_lim), Some(op_lim), Some(lp_lim), Some(out_guard)) =
-            (cp_lim, op_lim, lp_lim, out_guard)
+        if cfg!(feature = "heavy-batched")
+            && let (Some(cp_lim), Some(op_lim), Some(lp_lim), Some(out_guard)) =
+                (cp_lim, op_lim, lp_lim, out_guard)
         {
             let mut c = cur.cp;
             let mut o = cur.op;
@@ -988,8 +981,9 @@ fn run_block_body<const SMALL_BOOK: bool>(
                 let mut delta = 0usize;
                 macro_rules! gstep {
                     ($k:literal) => {
-                        if !step_group::<SMALL_BOOK, $k>(
-                            cmd_g, off_g, lit_g, w, d, &mut dop, &mut dlp, &mut delta, &mut rv,
+                        if !step_group::<$k>(
+                            pack, cmd_g, off_g, lit_g, w, d, &mut dop, &mut dlp, &mut delta,
+                            &mut rv,
                         ) {
                             c += $k;
                             o += dop;
@@ -1034,10 +1028,8 @@ fn run_block_body<const SMALL_BOOK: bool>(
             }
         }
 
-        // Single-token fast loop (mirrors upstream `.Lsingle`): keeps small/highly-compressed
-        // streams (`indexed`) inside AVX2 without bouncing to `exact_step`.
+        // The single-token fast loop also handles input too short for a group.
         if let (Some(sop), Some(slp), Some(sout)) = (single_op_lim, single_lp_lim, single_out_lim) {
-            let mut handled_big = false;
             let mut single_steps = 0u32;
             while cur.cp < cp_end
                 && cur.op <= sop
@@ -1056,7 +1048,6 @@ fn run_block_body<const SMALL_BOOK: bool>(
                         return Err(BAD);
                     }
                     if handle_big_body(tables, src, dst, cur, lp_end, out_lim)? {
-                        handled_big = true;
                         continue;
                     }
                     return Ok(RunExit::Fallback);
@@ -1065,13 +1056,7 @@ fn run_block_body<const SMALL_BOOK: bool>(
                     return Ok(RunExit::Fallback);
                 };
                 let masked = u32::from_le_bytes(off_bytes) & mask;
-                let next_v = if SMALL_BOOK {
-                    (if mask != 0 { masked } else { cur.repeat_v }) & 0xffff
-                } else if mask != 0 {
-                    masked
-                } else {
-                    cur.repeat_v
-                };
+                let next_v = if mask != 0 { masked } else { cur.repeat_v };
                 let dis = (next_v as usize) + MIN_DIS;
                 let hi = (p >> 32) as usize;
                 let ob = hi & MAX_MASK_OB;
@@ -1106,7 +1091,6 @@ fn run_block_body<const SMALL_BOOK: bool>(
             if single_steps >= 1024 {
                 return Ok(RunExit::Budget);
             }
-            let _ = handled_big;
         }
         return Ok(RunExit::Tail);
     }
@@ -1115,8 +1099,9 @@ fn run_block_body<const SMALL_BOOK: bool>(
 #[cfg(feature = "simd")]
 #[allow(clippy::too_many_arguments)]
 #[archmage::attune(wrap, inline(never))]
-fn run_block_v3<const SMALL_BOOK: bool>(
+fn run_block_v3(
     _token: X64V3Token,
+    tables: &DecodeTables,
     src: &[u8],
     dst: &mut [u8],
     cp_end: usize,
@@ -1125,12 +1110,13 @@ fn run_block_v3<const SMALL_BOOK: bool>(
     out_lim: usize,
     cur: &mut BlockCursor,
 ) -> Result<RunExit, DecompressionError> {
-    run_block_body::<SMALL_BOOK>(src, dst, cp_end, op_end, lp_end, out_lim, cur)
+    run_block_body(tables, src, dst, cp_end, op_end, lp_end, out_lim, cur)
 }
 
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-fn run_block_scalar<const SMALL_BOOK: bool>(
+fn run_block_scalar(
+    tables: &DecodeTables,
     src: &[u8],
     dst: &mut [u8],
     cp_end: usize,
@@ -1139,7 +1125,7 @@ fn run_block_scalar<const SMALL_BOOK: bool>(
     out_lim: usize,
     cur: &mut BlockCursor,
 ) -> Result<RunExit, DecompressionError> {
-    run_block_body::<SMALL_BOOK>(src, dst, cp_end, op_end, lp_end, out_lim, cur)
+    run_block_body(tables, src, dst, cp_end, op_end, lp_end, out_lim, cur)
 }
 
 /// Fast overlapping/non-overlapping repeat copy using doubling `copy_within`
@@ -1399,7 +1385,7 @@ fn decode_impl<const SMALL_BOOK: bool>(
             // First runs prefix mode (`WITH_HIST = false`, zero history overhead)
             // for `cur.out <= OUT_W - PFX_QUAD_OUT`, then sliding mode (`WITH_HIST = true`)
             // up to `out_lim - 252`.
-            if cur.has_repeat {
+            if cfg!(feature = "heavy-windowed") && cur.has_repeat {
                 macro_rules! run_window_tier {
                     ($win_sz:expr, $with_hist:expr) => {
                         loop {
@@ -1450,26 +1436,25 @@ fn decode_impl<const SMALL_BOOK: bool>(
                 }
             }
 
-            // 2. General 8-token group + single-token fast loop (for `out >= OUT_WIN_*`,
-            // small blocks, and tails).
+            // 2. General single-token fast loop, with optional eight-token groups.
             if cur.has_repeat {
                 loop {
                     stop.check()?;
                     let exit = {
                         #[cfg(all(target_arch = "x86_64", feature = "simd"))]
                         if let Some(tok) = v3 {
-                            run_block_v3::<SMALL_BOOK>(
-                                tok, src, dst, cp_end, op_end, lp_end, out_lim, &mut cur,
+                            run_block_v3(
+                                tok, tables, src, dst, cp_end, op_end, lp_end, out_lim, &mut cur,
                             )?
                         } else {
-                            run_block_scalar::<SMALL_BOOK>(
-                                src, dst, cp_end, op_end, lp_end, out_lim, &mut cur,
+                            run_block_scalar(
+                                tables, src, dst, cp_end, op_end, lp_end, out_lim, &mut cur,
                             )?
                         }
                         #[cfg(not(all(target_arch = "x86_64", feature = "simd")))]
                         {
-                            run_block_scalar::<SMALL_BOOK>(
-                                src, dst, cp_end, op_end, lp_end, out_lim, &mut cur,
+                            run_block_scalar(
+                                tables, src, dst, cp_end, op_end, lp_end, out_lim, &mut cur,
                             )?
                         }
                     };

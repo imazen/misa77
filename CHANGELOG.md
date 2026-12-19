@@ -8,7 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### QUEUED BREAKING CHANGES
 
-*(None.)*
+- Experimental features `unchecked`, `asm`, and `asm-commands` are now
+  `__unchecked`, `__asm`, and `__asm-commands`. Update any explicit feature
+  selections to the new names.
+
+### Changed
+
+- Heavy decoding defaults to the single-token fast loop for smaller linked
+  builds. Enable `heavy-batched` for eight-token groups with one kernel per
+  backend shared by both codebooks. `heavy-windowed` adds specialized
+  fixed-window loops. All tiers support existing Heavy streams and decode
+  without heap allocation.
 
 ## [0.1.3] - 2026-12-14
 

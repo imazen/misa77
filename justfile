@@ -13,10 +13,13 @@ test-all-tiers:
     cargo test --no-default-features --features alloc,compress
     cargo test --no-default-features --features alloc,compress,simd
     cargo test --no-default-features --features std,compress,simd
-    cargo test --features unchecked
-    cargo test --features asm
-    cargo test --features asm-commands
-    cargo test --features asm-commands,forbid-unsafe
+    cargo test --features heavy-batched
+    cargo test --features heavy-windowed
+    cargo test --no-default-features --features heavy-batched
+    cargo test --features __unchecked
+    cargo test --features __asm
+    cargo test --features __asm-commands
+    cargo test --features __asm-commands,forbid-unsafe
 
 # Check every supported feature combination (including no_std and wasm32)
 check-features:
@@ -27,27 +30,29 @@ check-features:
     cargo check --no-default-features --features alloc,simd
     cargo check --no-default-features --features std,compress,simd
     cargo check --no-default-features --features std,compress,avx512
-    cargo check --features unchecked
-    cargo check --features asm
-    cargo check --features asm-commands
-    cargo check --features asm-commands,forbid-unsafe
+    cargo check --features __unchecked
+    cargo check --features __asm
+    cargo check --features __asm-commands
+    cargo check --features __asm-commands,forbid-unsafe
 
 # Check wasm32-unknown-unknown across minimal and full safe feature sets
 check-wasm:
     cargo check --target wasm32-unknown-unknown --no-default-features
+    cargo check --target wasm32-unknown-unknown --no-default-features --features heavy-windowed
     cargo check --target wasm32-unknown-unknown --no-default-features --features alloc
     cargo check --target wasm32-unknown-unknown --no-default-features --features alloc,compress
     cargo check --target wasm32-unknown-unknown --no-default-features --features alloc,compress,simd
     cargo check --target wasm32-unknown-unknown --no-default-features --features std,compress,simd
-    cargo check --target wasm32-unknown-unknown --features asm-commands,forbid-unsafe
+    cargo check --target wasm32-unknown-unknown --features __asm-commands,forbid-unsafe
 
 # Strict Clippy across default and experimental tiers
 clippy:
     cargo clippy --all-targets -- -D warnings
     cargo clippy --all-targets --no-default-features -- -D warnings
     cargo clippy --all-targets --no-default-features --features alloc -- -D warnings
-    cargo clippy --all-targets --features asm-commands -- -D warnings
-    cargo clippy --all-targets --features asm-commands,forbid-unsafe -- -D warnings
+    cargo clippy --all-targets --features heavy-windowed -- -D warnings
+    cargo clippy --all-targets --features __asm-commands -- -D warnings
+    cargo clippy --all-targets --features __asm-commands,forbid-unsafe -- -D warnings
 
 # Format check
 fmt:

@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: misa77.txt 120 lines (supported surface) | misa77.features.txt 0 added (features: alloc,asm,asm-commands,avx512,compress,forbid-unsafe,simd,std,unchecked) | misa77.internal.txt 10 lines (10 hidden + 0 excluded-feature)
+# files: misa77.txt 120 lines (supported surface) | misa77.features.txt 0 added (features: alloc,avx512,compress,forbid-unsafe,heavy-batched,heavy-windowed,simd,std) | misa77.internal.txt 10 lines (10 hidden + 0 excluded-feature)
 # arch-unique surface: (none — portable on every target)
 
 ## summary

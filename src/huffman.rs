@@ -252,7 +252,7 @@ pub(crate) struct Lane {
 #[cfg(all(
     target_arch = "x86_64",
     feature = "simd",
-    feature = "asm",
+    feature = "__asm",
     not(feature = "forbid-unsafe")
 ))]
 const _: () = {
@@ -599,11 +599,11 @@ fn decode_pass6_checked_scalar<const SINGLETON: bool, const L0: usize, const CHE
 }
 
 // Experimental: whole-batch twelve-lane Huffman round as one naked x86_64 asm
-// kernel behind the non-default `asm` feature.
+// kernel behind the non-default `__asm` feature.
 #[cfg(all(
     target_arch = "x86_64",
     feature = "simd",
-    feature = "asm",
+    feature = "__asm",
     not(feature = "forbid-unsafe")
 ))]
 #[unsafe(naked)]
@@ -1110,7 +1110,7 @@ unsafe extern "C" fn huffman_rounds_naked(
     )
 }
 
-#[cfg(all(feature = "simd", feature = "asm", not(feature = "forbid-unsafe")))]
+#[cfg(all(feature = "simd", feature = "__asm", not(feature = "forbid-unsafe")))]
 #[archmage::attune(wrap, inline(never))]
 fn decode_batch_v3_asm(
     _token: X64V3Token,
@@ -1280,12 +1280,12 @@ fn decode_batch<const SINGLETON: bool>(
 ) -> Result<usize, DecompressionError> {
     #[cfg(all(target_arch = "x86_64", feature = "simd"))]
     if let Some(token) = X64V3Token::summon() {
-        #[cfg(all(feature = "unchecked", not(feature = "forbid-unsafe")))]
+        #[cfg(all(feature = "__unchecked", not(feature = "forbid-unsafe")))]
         if !SINGLETON {
             if output.len() != rounds * ROUND {
                 return Err(BAD);
             }
-            #[cfg(all(feature = "asm", not(feature = "forbid-unsafe")))]
+            #[cfg(all(feature = "__asm", not(feature = "forbid-unsafe")))]
             return Ok(decode_batch_v3_asm(token, table, input, lanes, output));
         }
         return decode_batch_v3::<SINGLETON>(token, table, input, lanes, output, rounds);

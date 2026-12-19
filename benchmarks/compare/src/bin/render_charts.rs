@@ -40,7 +40,7 @@ fn safety_color(safety: &str) -> &'static str {
     match safety {
         "forbid-unsafe" => "#059669", // Emerald: #![forbid(unsafe_code)] Rust
         "unsafe-rust" => "#D97706",   // Amber: unsafe Rust pointers (checked-decode)
-        "unsafe-asm" => "#9333EA",    // Violet: opt-in Rust asm-commands (Entropy decode)
+        "unsafe-asm" => "#9333EA",    // Violet: opt-in Rust __asm-commands (Entropy decode)
         "c" => "#2563EB",             // Blue: C (libzstd 1.6.0)
         "cpp-asm" => "#DC2626",       // Crimson: Upstream C++ + AVX2 asm (libmisa77.a)
         _ => "#64748B",
@@ -51,7 +51,7 @@ fn safety_label(safety: &str) -> &'static str {
     match safety {
         "forbid-unsafe" => "Rust forbid-unsafe (#![forbid(unsafe_code)])",
         "unsafe-rust" => "Rust unsafe-rust (lz4_flex unchecked ptrs)",
-        "unsafe-asm" => "Rust unsafe-asm (misa77 opt-in asm-commands)",
+        "unsafe-asm" => "Rust unsafe-asm (misa77 opt-in __asm-commands)",
         "c" => "C (zstd / libzstd 1.6.0)",
         "cpp-asm" => "C++ / AVX2 asm (upstream libmisa77.a)",
         _ => "Other",

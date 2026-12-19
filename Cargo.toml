@@ -53,7 +53,7 @@ alloc = ["dep:bytemuck"]
 ## Pure-Rust compression for Light, Heavy, and Entropy formats (`Compressor`, `CompressionMode`). Implies `alloc`.
 compress = ["alloc"]
 
-## Runtime-dispatched SIMD kernels (AVX2, NEON, WASM128) via `archmage`/`magetypes`.
+## SIMD kernels via `archmage`/`magetypes`: AVX2, NEON, and Wasm with `simd128`.
 ## Disable for scalar-only paths and zero proc-macro dependencies.
 simd = ["dep:archmage", "dep:magetypes"]
 
@@ -61,19 +61,26 @@ simd = ["dep:archmage", "dep:magetypes"]
 ## Implies `simd` and forwards to `archmage/avx512` and `magetypes/avx512`.
 avx512 = ["simd", "archmage/avx512", "magetypes/avx512"]
 
+## Enable Heavy's eight-token decode loop shared by both codebooks.
+heavy-batched = []
+
+## Add Heavy's specialized fixed-window decode loops for more speed and larger code.
+## Implies `heavy-batched`.
+heavy-windowed = ["heavy-batched"]
+
 ## Experimental measurement-only unchecked fast paths on x86_64 (implies `simd`).
 ## Safe Rust (`#![forbid(unsafe_code)]`) is the default.
-unchecked = ["alloc", "simd"]
+__unchecked = ["alloc", "simd"]
 
-## Experimental x86_64 naked-asm 12-lane Huffman kernel (implies `unchecked`).
+## Experimental x86_64 naked-asm 12-lane Huffman kernel (implies `__unchecked`).
 ## Ignored on non-x86_64 targets.
-asm = ["unchecked"]
+__asm = ["__unchecked"]
 
-## Experimental x86_64 naked-asm command-replay kernels (implies `asm`).
+## Experimental x86_64 naked-asm command-replay kernels (implies `__asm`).
 ## Ignored on non-x86_64 targets.
-asm-commands = ["asm"]
+__asm-commands = ["__asm"]
 
-## Safety override: disables `unchecked`, `asm`, and `asm-commands` and restores
+## Safety override: disables `__unchecked`, `__asm`, and `__asm-commands` and restores
 ## `#![forbid(unsafe_code)]` even when enabled through Cargo feature unification.
 forbid-unsafe = []
 
