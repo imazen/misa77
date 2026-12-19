@@ -53,7 +53,7 @@ alloc = ["dep:bytemuck"]
 ## Pure-Rust compression for Light, Heavy, and Entropy formats (`Compressor`, `CompressionMode`). Implies `alloc`.
 compress = ["alloc"]
 
-## Runtime-dispatched SIMD kernels (AVX2, NEON, WASM128) via `archmage`/`magetypes`.
+## SIMD kernels via `archmage`/`magetypes`: AVX2, NEON, and Wasm with `simd128`.
 ## Disable for scalar-only paths and zero proc-macro dependencies.
 simd = ["dep:archmage", "dep:magetypes"]
 
@@ -61,10 +61,11 @@ simd = ["dep:archmage", "dep:magetypes"]
 ## Implies `simd` and forwards to `archmage/avx512` and `magetypes/avx512`.
 avx512 = ["simd", "archmage/avx512", "magetypes/avx512"]
 
-## Enable Heavy's eight-token decode loop, trading linked code size for speed.
+## Enable Heavy's eight-token decode loop shared by both codebooks.
 heavy-batched = []
 
-## Enable Heavy's specialized fixed-window decode loops. Implies `heavy-batched`.
+## Add Heavy's specialized fixed-window decode loops for more speed and larger code.
+## Implies `heavy-batched`.
 heavy-windowed = ["heavy-batched"]
 
 ## Experimental measurement-only unchecked fast paths on x86_64 (implies `simd`).

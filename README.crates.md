@@ -11,7 +11,7 @@ Pure-Rust lossless decompression and compression for all three [misa77](https://
 
 ```toml
 [dependencies]
-misa77 = "0.1.2"
+misa77 = "0.1.3"
 ```
 
 One-shot compression and bomb-safe bounded decompression (`compress` / `alloc`, default-enabled):
@@ -47,7 +47,7 @@ assert_eq!(&output[..outcome.output_written], data);
 
 ## Status
 
-- **Preview (pre-1.0 evolving API):** All three misa77 v0.9.0 stream formats (**Light**, **Heavy**, **Entropy**) and all nine upstream levels (`1..=6`, `11..=13`) plus fast greedy `Heavy` are implemented and verified bidirectionally byte-for-byte against upstream C++ `misa77` v0.9.0 (`8d437fe4`) with 0.00% compression ratio delta. See [CHANGELOG.md](https://github.com/imazen/misa77/blob/main/CHANGELOG.md).
+- **Preview (pre-1.0 evolving API):** Rust and upstream C++ misa77 v0.9.0 decode each other's streams byte for byte across all nine upstream levels (`1..=6`, `11..=13`). Upstream C++ also decodes output from the Rust-only greedy `Heavy` mode. See [CHANGELOG.md](https://github.com/imazen/misa77/blob/main/CHANGELOG.md).
 - **Not yet supported:**
   - Incremental `std::io::Read` / `std::io::Write` streaming APIs (current API is buffer-to-buffer).
   - Built-in multi-threaded single-stream compression (both `Compressor` and `Decompressor` are `Send + Sync` so callers can parallelize across independent payloads).
@@ -55,7 +55,7 @@ assert_eq!(&output[..outcome.output_written], data);
 
 ## Where misa77 fits
 
-`misa77` occupies a distinct region of the **Decode Speed × Compressed Size** Pareto front — delivering multi-GB/s decoding in pure `#![forbid(unsafe_code)]` Rust (`4.6–16.2 GB/s` on x86-64 Zen 4; `4.5–27.3 GB/s` on ARM64 Apple Silicon across Entropy, Heavy, and Light) at sizes tighter than LZ4 — in exchange for slower encoding than [`zstd`](https://crates.io/crates/zstd) and [`lz4_flex`](https://crates.io/crates/lz4_flex). These figures reflect the `heavy-windowed` tier for Heavy streams.
+`misa77` occupies a distinct region of the **Decode Speed × Compressed Size** Pareto front — delivering multi-GB/s decoding in pure `#![forbid(unsafe_code)]` Rust (`4.6–16.2 GB/s` on x86-64 Zen 4; `4.5–27.3 GB/s` on ARM64 Apple Silicon across Entropy, Heavy, and Light) at sizes tighter than LZ4 — in exchange for slower encoding than [`zstd`](https://crates.io/crates/zstd) and [`lz4_flex`](https://crates.io/crates/lz4_flex). The historical Heavy figures use the fixed-window decoder.
 
 - **Great fit:** Read-heavy caches, immutable assets, image/tile planes, IPC payloads decoded many times, or anywhere decompression latency and memory safety matter most (past roughly 8–20 reads per write, faster decode repays the encode cost).
 - **Prefer peers when:** Write-once/read-once streaming or maximum encode throughput is the bottleneck (`lz4_flex` and `zstd` fast levels excel at Encode Speed × Size), or when standard framing interoperability (`zstd` RFC 8878 / `zenflate` gzip/zlib) is required.
@@ -100,29 +100,31 @@ Select a mode with `Compressor::with_mode(CompressionMode::...)` or by upstream 
 | `std` | yes | Standard library integration (implies `alloc`) |
 | `alloc` | yes | Entropy decode scratch (`bytemuck`), `decompress`, and `decompress_to_vec` |
 | `compress` | yes | `Compressor`, `CompressionMode`, and `compress` (implies `alloc`) |
-| `simd` | yes | Runtime-dispatched AVX2, NEON, and WASM128 kernels via `archmage`/`magetypes` |
+| `simd` | yes | AVX2, NEON, and Wasm `simd128` kernels via `archmage`/`magetypes` |
 | `avx512` | yes | Runtime-dispatched safe AVX-512 (x86-64-v4) kernels (implies `simd`) |
-| `heavy-batched` | no | Add Heavy's eight-token decode groups |
-| `heavy-windowed` | no | Add Heavy's specialized fixed-window decode loops (implies `heavy-batched`) |
+| `heavy-batched` | no | Eight-token Heavy decode loop shared by both codebooks |
+| `heavy-windowed` | no | Specialized Heavy fixed-window loops (implies `heavy-batched`) |
 | `unchecked` | no | Experimental x86-64 bounds-check-elided Entropy paths (implies `alloc`, `simd`) |
 | `asm` | no | Experimental x86-64 naked-asm 12-lane Huffman kernel (implies `unchecked`) |
 | `asm-commands` | no | Experimental x86-64 naked-asm Entropy command-replay kernels (implies `asm`) |
 | `forbid-unsafe` | no | Overrides `unchecked`/`asm`/`asm-commands` and restores `#![forbid(unsafe_code)]` |
 
-Heavy defaults to the single-token fast loop for smaller linked builds. All
-tiers decode the same Heavy streams, including HeavyOptimal output.
+Use the default single-token Heavy loop for the smallest linked code. Enable
+`heavy-batched` for faster decode with a small code-size increase, or
+`heavy-windowed` for the fixed-window fast paths. All three tiers decode
+both Heavy codebooks and HeavyOptimal output without heap allocation.
 
-Minimal builds:
+With Cargo's default features off, enable only the capabilities you need.
 
 ```toml
 # Zero-alloc no_std Light + Heavy decoder (only `enough`, zero proc-macros):
-misa77 = { version = "0.1.2", default-features = false }
+misa77 = { version = "0.1.3", default-features = false }
 
 # no_std + alloc all-formats scalar decoder (zero proc-macros):
-misa77 = { version = "0.1.2", default-features = false, features = ["alloc"] }
+misa77 = { version = "0.1.3", default-features = false, features = ["alloc"] }
 
-# wasm32 decode + encode with SIMD128:
-misa77 = { version = "0.1.2", default-features = false, features = ["alloc", "compress", "simd"] }
+# Decode and encode with SIMD. Set +simd128 when targeting Wasm.
+misa77 = { version = "0.1.3", default-features = false, features = ["alloc", "compress", "simd"] }
 ```
 
 ### Production Supply Chain

@@ -85,18 +85,21 @@
 //! | `std` | yes | Standard library integration (implies `alloc`) |
 //! | `alloc` | yes (via `std`) | Entropy decoding scratch and heap support |
 //! | `compress` | yes | [`Compressor` type][compressor-link] and [`CompressionMode` enum][mode-link] (implies `alloc`) |
-//! | `simd` | yes | Runtime-dispatched SIMD kernels (AVX2, NEON, WASM128) |
+//! | `simd` | yes | SIMD kernels for AVX2, NEON, and Wasm with `simd128` |
 //! | `avx512` | yes | Runtime-dispatched AVX-512 (x86-64-v4) encoder & decoder kernels (implies `simd`) |
+//! | `heavy-batched` | no | Eight-token Heavy decode loop shared by both codebooks |
+//! | `heavy-windowed` | no | Specialized Heavy fixed-window loops (implies `heavy-batched`) |
 //! | `unchecked` | no | Experimental x86_64 bounds-check-elided Entropy paths (implies `alloc`, `simd`) |
 //! | `asm` | no | Experimental x86_64 naked-asm 12-lane Huffman kernel (implies `unchecked`) |
 //! | `asm-commands` | no | Experimental x86_64 naked-asm Entropy command-replay kernels (implies `asm`) |
 //! | `forbid-unsafe` | no | Overrides `unchecked`/`asm`/`asm-commands` and restores `#![forbid(unsafe_code)]` |
 //!
-//! Without `alloc` (`--no-default-features`), [`Decompressor`] still decodes
-//! **Light** and **Heavy** streams with zero heap allocation and zero
-//! proc-macro dependencies (returning [`DecompressionError::UnsupportedFormat`]
-//! for Entropy streams). Add `features = ["alloc"]` for `no_std + alloc`
-//! decoding of all three formats.
+//! Heavy uses the single-token fast loop by default. All Heavy tiers decode
+//! both codebooks, including HeavyOptimal streams, with zero heap allocation.
+//!
+//! With `--no-default-features`, [`Decompressor`] decodes **Light** and
+//! **Heavy** with zero heap allocation or proc-macro dependencies. Add
+//! `alloc` for `no_std + alloc` decoding of all three formats.
 
 #![cfg_attr(
     feature = "compress",

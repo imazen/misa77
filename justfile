@@ -15,6 +15,7 @@ test-all-tiers:
     cargo test --no-default-features --features std,compress,simd
     cargo test --features heavy-batched
     cargo test --features heavy-windowed
+    cargo test --no-default-features --features heavy-batched
     cargo test --features unchecked
     cargo test --features asm
     cargo test --features asm-commands
@@ -37,6 +38,7 @@ check-features:
 # Check wasm32-unknown-unknown across minimal and full safe feature sets
 check-wasm:
     cargo check --target wasm32-unknown-unknown --no-default-features
+    cargo check --target wasm32-unknown-unknown --no-default-features --features heavy-windowed
     cargo check --target wasm32-unknown-unknown --no-default-features --features alloc
     cargo check --target wasm32-unknown-unknown --no-default-features --features alloc,compress
     cargo check --target wasm32-unknown-unknown --no-default-features --features alloc,compress,simd
@@ -48,6 +50,7 @@ clippy:
     cargo clippy --all-targets -- -D warnings
     cargo clippy --all-targets --no-default-features -- -D warnings
     cargo clippy --all-targets --no-default-features --features alloc -- -D warnings
+    cargo clippy --all-targets --features heavy-windowed -- -D warnings
     cargo clippy --all-targets --features asm-commands -- -D warnings
     cargo clippy --all-targets --features asm-commands,forbid-unsafe -- -D warnings
 
