@@ -11,7 +11,7 @@ misa77-forbid-unsafe = ["misa77/forbid-unsafe"]
 ## Enable safe runtime-dispatched AVX-512 (x86-64-v4) kernels in `misa77`.
 misa77-avx512 = ["misa77/avx512"]
 ## Opt-in experimental x86-64 naked-asm Entropy decode kernels in `misa77`.
-misa77-asm = ["misa77/asm-commands"]
+misa77-asm = ["misa77/__asm-commands"]
 ## Enable `#![forbid(unsafe_code)]` safe paths in `lz4_flex` (disable to benchmark unchecked Rust pointers).
 lz4-safe = ["lz4_flex/safe-encode", "lz4_flex/safe-decode"]
 ## Link upstream C++ `libmisa77.a` when `MISA77_CPP_DIR` is set at build time.

@@ -29,7 +29,7 @@ cargo run --bin render_charts -- \
 - **`pareto_2026-12-08.csv`** (23 KB) — Tidy long-format CSV with all per-profile rows (`workload, profile, codec, safety, simd, alloc_mode, level, raw_bytes, compressed_bytes, ratio, factor, encode_median_mb_s, encode_ci_mb_s, encode_rounds, decode_median_mb_s, decode_ci_mb_s, decode_rounds`).
 - **`baseline_safe_v4.csv`** (16 KB) — Official `zenbench-snapshot-v1` CSV for default `#![forbid(unsafe_code)]` + `avx512` (`misa77` + `lz4_flex` safe + `zstd -3..19` + C++ `libmisa77.a`).
 - **`baseline_safe_v3.csv`** (13 KB) — Official `zenbench-snapshot-v1` CSV for `#![forbid(unsafe_code)]` AVX2-only (`v3`).
-- **`baseline_unsafe_optin.csv`** (4.1 KB) — Official `zenbench-snapshot-v1` CSV for opt-in `misa77/asm-commands` (Entropy decode naked asm) and `lz4_flex` unchecked pointers (`checked-decode`).
+- **`baseline_unsafe_optin.csv`** (4.1 KB) — Official `zenbench-snapshot-v1` CSV for opt-in `misa77/__asm-commands` (Entropy decode naked asm) and `lz4_flex` unchecked pointers (`checked-decode`).
 
 Raw `.json.gz` per-round packets are retained locally under gitignored `.zenbench/data/objects/` (referenced by `evidence_sha256` in each snapshot header); decode any packet to full per-round JSON (for violin/PDF plots) via `zenbench data read .zenbench/data/objects/<sha>.json.gz --format json > run.json`, or pass `--save-json <path>` to `misa77-bench-compare`.
 
@@ -54,7 +54,7 @@ Raw `.json.gz` per-round packets are retained locally under gitignored `.zenbenc
   - **`oneshot`:** Upstream C++ `misa77::compress` (all levels) and C++ Entropy `misa77::decompress` allocate and free internal scratch (`std::vector` / ~1 MiB `::operator new`) on every call because C++ exposes no reusable handle. `misa77` is therefore timed in **both** `reused` and `oneshot` modes so equal-allocation comparisons against C++ are directly visible alongside reused-state comparisons against `zstd` and `lz4_flex`.
 - **Safety tiers (`safety`):**
   - `forbid-unsafe`: `#![forbid(unsafe_code)]` enforced at compile time (`misa77` default & `--features forbid-unsafe`; `lz4_flex` with `safe-encode,safe-decode,checked-decode`).
-  - `unsafe-asm`: `misa77` opt-in `--features asm-commands` (x86-64 naked-asm Entropy decode; overridden back to `#![forbid(unsafe_code)]` when `forbid-unsafe` is unified).
+  - `unsafe-asm`: `misa77` opt-in `--features __asm-commands` (x86-64 naked-asm Entropy decode; overridden back to `#![forbid(unsafe_code)]` when `forbid-unsafe` is unified).
   - `unsafe-rust`: `lz4_flex` with `checked-decode` only (raw pointer fast paths, bounds-checked on decode).
   - `cpp-asm` / `c`: upstream C++ `libmisa77.a` (AVX2 asm decode + C++ encode) and C `libzstd 1.6.0`.
 

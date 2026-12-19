@@ -50,7 +50,7 @@ struct Scratch {
     #[cfg(all(
         target_arch = "x86_64",
         feature = "simd",
-        feature = "unchecked",
+        feature = "__unchecked",
         not(feature = "forbid-unsafe")
     ))]
     litpad: Vec<u8>,
@@ -405,14 +405,14 @@ fn coded_block(
     #[cfg(all(
         target_arch = "x86_64",
         feature = "simd",
-        feature = "unchecked",
+        feature = "__unchecked",
         not(feature = "forbid-unsafe")
     ))]
     let padded_literals = lit + 15 * cmd + 16;
     #[cfg(all(
         target_arch = "x86_64",
         feature = "simd",
-        feature = "unchecked",
+        feature = "__unchecked",
         not(feature = "forbid-unsafe")
     ))]
     {
@@ -433,7 +433,7 @@ fn coded_block(
     #[cfg(all(
         target_arch = "x86_64",
         feature = "simd",
-        feature = "unchecked",
+        feature = "__unchecked",
         not(feature = "forbid-unsafe")
     ))]
     let mut literal_in_litpad = false;
@@ -451,7 +451,7 @@ fn coded_block(
             #[cfg(all(
                 target_arch = "x86_64",
                 feature = "simd",
-                feature = "unchecked",
+                feature = "__unchecked",
                 not(feature = "forbid-unsafe")
             ))]
             if i == 1 {
@@ -498,7 +498,7 @@ fn coded_block(
     #[cfg(not(all(
         target_arch = "x86_64",
         feature = "simd",
-        feature = "unchecked",
+        feature = "__unchecked",
         not(feature = "forbid-unsafe")
     )))]
     let literals_tail = literal_wire.unwrap_or_else(|| {
@@ -535,7 +535,7 @@ fn coded_block(
     #[cfg(all(
         target_arch = "x86_64",
         feature = "simd",
-        feature = "unchecked",
+        feature = "__unchecked",
         not(feature = "forbid-unsafe")
     ))]
     let literal_source = {
@@ -551,7 +551,7 @@ fn coded_block(
     #[cfg(not(all(
         target_arch = "x86_64",
         feature = "simd",
-        feature = "unchecked",
+        feature = "__unchecked",
         not(feature = "forbid-unsafe")
     )))]
     let literal_source = literals_tail;

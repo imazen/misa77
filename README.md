@@ -103,7 +103,7 @@ Select a mode with `Compressor::with_mode(CompressionMode::...)` or by upstream 
 
 ## Bounded memory, safety & cancellation
 
-- **Safe Rust by default:** `#![forbid(unsafe_code)]` across the entire crate unless opt-in experimental x86-64 measurement features (`unchecked`, `asm`, `asm-commands`) are enabled. Enabling `forbid-unsafe` unconditionally restores `#![forbid(unsafe_code)]` even under Cargo feature unification.
+- **Safe Rust by default:** `#![forbid(unsafe_code)]` across the entire crate unless opt-in experimental x86-64 measurement features (`__unchecked`, `__asm`, `__asm-commands`) are enabled. Enabling `forbid-unsafe` unconditionally restores `#![forbid(unsafe_code)]` even under Cargo feature unification.
 - **Decompression bomb protection:** `misa77::decompress(src, max_bytes)` and `Decompressor::with_max_output_size(Some(limit))` reject oversized headers with `DecompressionError::OutputLimitExceeded` before allocating scratch or touching the output buffer.
 - **Exact malformed-input refusal:** Truncated streams, trailing garbage, reserved header bits, invalid match lengths/distances, bad Huffman tables, invalid flag bitmaps/padding, and out-of-range SUB/DELTA references return typed `#[non_exhaustive]` errors without panicking.
 - **Cooperative cancellation:** Every `Compressor` and `Decompressor` method accepts an [`enough::Stop`](https://crates.io/crates/enough) token (pass `Unstoppable` for zero-cost no-op checks).
@@ -119,10 +119,10 @@ Select a mode with `Compressor::with_mode(CompressionMode::...)` or by upstream 
 | `avx512` | yes | Runtime-dispatched safe AVX-512 (x86-64-v4) kernels (implies `simd`) |
 | `heavy-batched` | no | Eight-token Heavy decode loop shared by both codebooks |
 | `heavy-windowed` | no | Specialized Heavy fixed-window loops (implies `heavy-batched`) |
-| `unchecked` | no | Experimental x86-64 bounds-check-elided Entropy paths (implies `alloc`, `simd`) |
-| `asm` | no | Experimental x86-64 naked-asm 12-lane Huffman kernel (implies `unchecked`) |
-| `asm-commands` | no | Experimental x86-64 naked-asm Entropy command-replay kernels (implies `asm`) |
-| `forbid-unsafe` | no | Overrides `unchecked`/`asm`/`asm-commands` and restores `#![forbid(unsafe_code)]` |
+| `__unchecked` | no | Experimental x86-64 bounds-check-elided Entropy paths (implies `alloc`, `simd`) |
+| `__asm` | no | Experimental x86-64 naked-asm 12-lane Huffman kernel (implies `__unchecked`) |
+| `__asm-commands` | no | Experimental x86-64 naked-asm Entropy command-replay kernels (implies `__asm`) |
+| `forbid-unsafe` | no | Overrides `__unchecked`/`__asm`/`__asm-commands` and restores `#![forbid(unsafe_code)]` |
 
 Use the default single-token Heavy loop for the smallest linked code. Enable
 `heavy-batched` for faster decode with a small code-size increase, or

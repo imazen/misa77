@@ -328,7 +328,7 @@ fn run_mutation_checks(valid_streams: &[(String, Vec<u8>, usize)], dec: &mut Dec
 
 fn main() {
     let mode_tag = if cfg!(feature = "misa77-asm") {
-        "unsafe-asm (asm-commands)"
+        "unsafe-asm (__asm-commands)"
     } else {
         "forbid-unsafe (safe Rust)"
     };

@@ -44,7 +44,7 @@ pub(crate) const MIN_NEW_MATCH: usize = 3;
 
 /// Upper bound in bytes on the retained internal scratch memory used by
 /// [`Decompressor`](crate::Decompressor) for Entropy stream decoding
-/// (excluding the optional `unchecked`-only padded literal buffer).
+/// (excluding the optional `__unchecked`-only padded literal buffer).
 #[cfg(feature = "alloc")]
 pub(crate) const WORKING_BYTES: usize = 4 * BLOCK + 4096;
 

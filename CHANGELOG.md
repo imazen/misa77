@@ -8,7 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### QUEUED BREAKING CHANGES
 
-*(None.)*
+- Experimental features `unchecked`, `asm`, and `asm-commands` are now
+  `__unchecked`, `__asm`, and `__asm-commands`. Update any explicit feature
+  selections to the new names.
 
 ### Changed
 
