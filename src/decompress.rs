@@ -48,7 +48,8 @@ pub struct DecompressOutcome {
 struct Scratch {
     streams: Vec<u8>,
     #[cfg(all(
-        all(target_arch = "x86_64", target_feature = "sse2"),
+        target_arch = "x86_64",
+        target_feature = "sse2",
         feature = "simd",
         feature = "__unchecked",
         not(feature = "forbid-unsafe")
@@ -403,14 +404,16 @@ fn coded_block(
         scratch.streams.resize(stream_len, 0);
     }
     #[cfg(all(
-        all(target_arch = "x86_64", target_feature = "sse2"),
+        target_arch = "x86_64",
+        target_feature = "sse2",
         feature = "simd",
         feature = "__unchecked",
         not(feature = "forbid-unsafe")
     ))]
     let padded_literals = lit + 15 * cmd + 16;
     #[cfg(all(
-        all(target_arch = "x86_64", target_feature = "sse2"),
+        target_arch = "x86_64",
+        target_feature = "sse2",
         feature = "simd",
         feature = "__unchecked",
         not(feature = "forbid-unsafe")
@@ -431,7 +434,8 @@ fn coded_block(
     let mut decoded_at = 0usize;
     let mut literal_wire = None;
     #[cfg(all(
-        all(target_arch = "x86_64", target_feature = "sse2"),
+        target_arch = "x86_64",
+        target_feature = "sse2",
         feature = "simd",
         feature = "__unchecked",
         not(feature = "forbid-unsafe")
@@ -449,7 +453,8 @@ fn coded_block(
             }
         } else {
             #[cfg(all(
-                all(target_arch = "x86_64", target_feature = "sse2"),
+                target_arch = "x86_64",
+                target_feature = "sse2",
                 feature = "simd",
                 feature = "__unchecked",
                 not(feature = "forbid-unsafe")
@@ -496,7 +501,8 @@ fn coded_block(
         })
     });
     #[cfg(not(all(
-        all(target_arch = "x86_64", target_feature = "sse2"),
+        target_arch = "x86_64",
+        target_feature = "sse2",
         feature = "simd",
         feature = "__unchecked",
         not(feature = "forbid-unsafe")
@@ -533,7 +539,8 @@ fn coded_block(
     };
 
     #[cfg(all(
-        all(target_arch = "x86_64", target_feature = "sse2"),
+        target_arch = "x86_64",
+        target_feature = "sse2",
         feature = "simd",
         feature = "__unchecked",
         not(feature = "forbid-unsafe")
@@ -549,7 +556,8 @@ fn coded_block(
         &scratch.litpad[..]
     };
     #[cfg(not(all(
-        all(target_arch = "x86_64", target_feature = "sse2"),
+        target_arch = "x86_64",
+        target_feature = "sse2",
         feature = "simd",
         feature = "__unchecked",
         not(feature = "forbid-unsafe")

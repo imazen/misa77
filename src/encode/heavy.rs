@@ -14,11 +14,7 @@ use enough::Stop;
 
 use crate::encode::OutputWriter;
 use crate::encode::sais::{Liveset, Sais, liveset_build_with};
-#[cfg(all(target_arch = "aarch64", feature = "simd"))]
-use crate::encode::simd_ops::{lcp_long_neon, liveset_word64_neon, mismatch48_neon};
 use crate::encode::simd_ops::{lcp_long_scalar, liveset_word64_scalar, mismatch48_scalar};
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
-use crate::encode::simd_ops::{lcp_long_v3, liveset_word64_v3, mismatch48_v3};
 use crate::error::CompressionError;
 use crate::header::{HEAVY_LITERAL_SUFFIX, HEAVY_SMALL_LIM, HEAVY_TAG_A, HEAVY_TAG_S};
 use crate::heavy::{
@@ -1182,7 +1178,7 @@ macro_rules! heavy_optimal_body {
 // `v3` keeps both AVX-512 and AVX2 builds at peak HeavyOptimal speed.
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn heavy_opt_v3(
+fn heavy_opt_v3_t(
     _t: X64V3Token,
     state: &mut State,
     src: &[u8],
@@ -1191,6 +1187,7 @@ fn heavy_opt_v3(
     book: &ParseBook,
     stop: &impl Stop,
 ) -> Result<(), CompressionError> {
+    use crate::encode::simd_ops::{lcp_long_v3, liveset_word64_v3, mismatch48_v3};
     heavy_optimal_body!(
         state,
         src,
@@ -1206,7 +1203,7 @@ fn heavy_opt_v3(
 
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn heavy_opt_neon(
+fn heavy_opt_neon_t(
     _t: NeonToken,
     state: &mut State,
     src: &[u8],
@@ -1215,6 +1212,7 @@ fn heavy_opt_neon(
     book: &ParseBook,
     stop: &impl Stop,
 ) -> Result<(), CompressionError> {
+    use crate::encode::simd_ops::{lcp_long_neon, liveset_word64_neon, mismatch48_neon};
     heavy_optimal_body!(
         state,
         src,
@@ -1229,7 +1227,8 @@ fn heavy_opt_neon(
 }
 
 #[inline(never)]
-fn heavy_opt_scalar(
+fn heavy_opt_scalar_t(
+    #[cfg(feature = "simd")] _token: ScalarToken,
     state: &mut State,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
@@ -1273,27 +1272,16 @@ pub(crate) fn encode_optimal(
         (&TABLES_A, &PARSE_BOOK_A)
     };
 
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
-    if let Some(t) = X64V3Token::summon() {
-        heavy_opt_v3(t, state, input, &mut writer, tables, book, stop)?;
-    } else {
-        heavy_opt_scalar(state, input, &mut writer, tables, book, stop)?;
-    }
-    #[cfg(all(target_arch = "aarch64", feature = "simd"))]
-    if let Some(t) = NeonToken::summon() {
-        heavy_opt_neon(t, state, input, &mut writer, tables, book, stop)?;
-    } else {
-        heavy_opt_scalar(state, input, &mut writer, tables, book, stop)?;
-    }
-    #[cfg(not(all(
-        any(
-            all(target_arch = "x86_64", target_feature = "sse2"),
-            target_arch = "aarch64"
-        ),
-        feature = "simd"
-    )))]
+    #[cfg(feature = "simd")]
     {
-        heavy_opt_scalar(state, input, &mut writer, tables, book, stop)?;
+        attuned!(
+            heavy_opt(state, input, &mut writer, tables, book, stop),
+            [_v3, _neon, _scalar]
+        )?;
+    }
+    #[cfg(not(feature = "simd"))]
+    {
+        heavy_opt_scalar_t(state, input, &mut writer, tables, book, stop)?;
     }
 
     Ok(writer.pos)

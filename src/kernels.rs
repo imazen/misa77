@@ -498,9 +498,6 @@ fn store_offsets_3_wasm(
     v128_store(d1, hi);
 }
 
-// Small L1-resident sliding buffer for intermediate 2-/3-byte wide planes when
-// a block contains 3-byte offsets (~1.5 KiB in Workspace, `noalias`).
-// `WIDE_CAP = 504 <= 511` so `at & WIDE_MASK == at` and `at + 8 <= 519 < 520`.
 #[cfg(all(
     any(
         all(target_arch = "x86_64", target_feature = "sse2"),
@@ -509,7 +506,30 @@ fn store_offsets_3_wasm(
     ),
     feature = "simd"
 ))]
-const WIDE_CHUNK_MAX: usize = 256;
+mod simd_limits {
+    // Small L1-resident sliding buffer for intermediate 2-/3-byte wide planes when
+    // a block contains 3-byte offsets (~1.5 KiB in Workspace, `noalias`).
+    // `WIDE_CAP = 504 <= 511` so `at & WIDE_MASK == at` and `at + 8 <= 519 < 520`.
+    pub(super) const WIDE_CHUNK_MAX: usize = 256;
+    pub(super) const WIDE_CAP: usize = 504;
+    pub(super) const WIDE_MASK: usize = 511;
+    pub(super) const WIDE_BUF_LEN: usize = 520;
+    pub(super) const MERGE_WIN_264: usize = 264;
+    pub(super) const MERGE_MASK_255: usize = 255;
+
+    pub(super) const CMD_QUAD: usize = 4;
+    pub(super) const CMD_WIN: usize = 128;
+    pub(super) const CMD_OFF_WIN: usize = CMD_WIN; // 128 (off_idx <= 124 => max index 127 < 128)
+    pub(super) const CMD_LIT_MAX_START: usize = (CMD_WIN - CMD_QUAD) * 15; // 1860 (never trips during 128 cmds)
+    pub(super) const CMD_LIT_WIN: usize = CMD_WIN * 15 + 16; // 1936 (1860 + 4*15 + 16 = 1936)
+    pub(super) const CMD_QUAD_OUT_GUARD: usize = CMD_QUAD * 63 + 32; // 284 (matches `& 63` mask bound)
+    pub(super) const CMD_END_MARGIN: usize = (CMD_QUAD - 1) * 47 + 1; // 142 (ensures cmd 3 starts < end)
+    pub(super) const CMD_OUT_32K: usize = 1 << 15;
+    pub(super) const CMD_OUT_64K: usize = 1 << 16;
+    pub(super) const CMD_OUT_256K: usize = 1 << 18;
+    pub(super) const CMD_OUT_1M: usize = 1 << 20;
+}
+
 #[cfg(all(
     any(
         all(target_arch = "x86_64", target_feature = "sse2"),
@@ -518,43 +538,7 @@ const WIDE_CHUNK_MAX: usize = 256;
     ),
     feature = "simd"
 ))]
-const WIDE_CAP: usize = 504;
-#[cfg(all(
-    any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        target_arch = "aarch64",
-        target_arch = "wasm32"
-    ),
-    feature = "simd"
-))]
-const WIDE_MASK: usize = 511;
-#[cfg(all(
-    any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        target_arch = "aarch64",
-        target_arch = "wasm32"
-    ),
-    feature = "simd"
-))]
-const WIDE_BUF_LEN: usize = 520;
-#[cfg(all(
-    any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        target_arch = "aarch64",
-        target_arch = "wasm32"
-    ),
-    feature = "simd"
-))]
-const MERGE_WIN_264: usize = 264;
-#[cfg(all(
-    any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        target_arch = "aarch64",
-        target_arch = "wasm32"
-    ),
-    feature = "simd"
-))]
-const MERGE_MASK_255: usize = 255;
+use simd_limits::*;
 
 /// Reusable scratch buffers for `merge_and_run_commands`, avoiding per-block
 /// stack zero-initialization and large struct copies.
@@ -2109,7 +2093,7 @@ fn merge_offsets(
 
 #[cfg(feature = "avx512")]
 #[attune(wrap, cfg(avx512), import_intrinsics)]
-fn count_new_commands_v4(
+fn count_new_commands_v4_t(
     _t: X64V4Token,
     commands: &[u8],
     stop: &impl Stop,
@@ -2135,7 +2119,7 @@ fn count_new_commands_v4(
 // so subtracting comparison masks in a byte accumulator cannot overflow.
 #[cfg(feature = "simd")]
 #[attune(wrap, import_intrinsics)]
-fn count_new_commands_v3(
+fn count_new_commands_v3_t(
     _t: X64V3Token,
     commands: &[u8],
     stop: &impl Stop,
@@ -2167,7 +2151,7 @@ fn count_new_commands_v3(
 // accumulator cannot overflow.
 #[cfg(feature = "simd")]
 #[attune(wrap, import_intrinsics)]
-fn count_new_commands_neon(
+fn count_new_commands_neon_t(
     _t: NeonToken,
     commands: &[u8],
     stop: &impl Stop,
@@ -2193,7 +2177,7 @@ fn count_new_commands_neon(
 
 #[cfg(feature = "simd")]
 #[attune(wrap, import_intrinsics)]
-fn count_new_commands_wasm(
+fn count_new_commands_wasm128_t(
     _t: Wasm128Token,
     commands: &[u8],
     stop: &impl Stop,
@@ -2221,6 +2205,16 @@ fn count_new_commands_wasm(
     Ok(count)
 }
 
+#[cfg(feature = "simd")]
+#[inline]
+fn count_new_commands_scalar_t(
+    _: ScalarToken,
+    commands: &[u8],
+    stop: &impl Stop,
+) -> Result<usize, DecompressionError> {
+    count_new_commands_scalar(commands, stop)
+}
+
 fn count_new_commands_scalar(
     commands: &[u8],
     stop: &impl Stop,
@@ -2240,23 +2234,17 @@ pub(crate) fn count_new_commands(
     commands: &[u8],
     stop: &impl Stop,
 ) -> Result<usize, DecompressionError> {
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-    if let Some(t) = X64V4Token::summon() {
-        return count_new_commands_v4(t, commands, stop);
+    #[cfg(feature = "simd")]
+    {
+        attuned!(
+            count_new_commands(commands, stop),
+            [_v4(cfg(avx512)), _v3, _neon, _wasm128, _scalar]
+        )
     }
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
-    if let Some(t) = X64V3Token::summon() {
-        return count_new_commands_v3(t, commands, stop);
+    #[cfg(not(feature = "simd"))]
+    {
+        count_new_commands_scalar(commands, stop)
     }
-    #[cfg(all(target_arch = "aarch64", feature = "simd"))]
-    if let Some(t) = NeonToken::summon() {
-        return count_new_commands_neon(t, commands, stop);
-    }
-    #[cfg(all(target_arch = "wasm32", feature = "simd"))]
-    if let Some(t) = Wasm128Token::summon() {
-        return count_new_commands_wasm(t, commands, stop);
-    }
-    count_new_commands_scalar(commands, stop)
 }
 
 const MAX_DISTANCE: usize = PREFIX + 0xFF_FF_FF;
@@ -2318,106 +2306,6 @@ fn slow_literal(literals: &[u8], lit_len: usize) -> Result<(&[u8], &[u8]), Decom
 const INTERLEAVE_BATCH: usize = 512;
 const OFF_CAP: usize = 1040;
 const OFF_BUF_LEN: usize = OFF_CAP + 16;
-
-#[cfg(all(
-    any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        target_arch = "aarch64",
-        target_arch = "wasm32"
-    ),
-    feature = "simd"
-))]
-const CMD_QUAD: usize = 4;
-#[cfg(all(
-    any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        target_arch = "aarch64",
-        target_arch = "wasm32"
-    ),
-    feature = "simd"
-))]
-const CMD_WIN: usize = 128;
-#[cfg(all(
-    any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        target_arch = "aarch64",
-        target_arch = "wasm32"
-    ),
-    feature = "simd"
-))]
-const CMD_OFF_WIN: usize = CMD_WIN; // 128 (off_idx <= 124 => max index 127 < 128)
-#[cfg(all(
-    any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        target_arch = "aarch64",
-        target_arch = "wasm32"
-    ),
-    feature = "simd"
-))]
-const CMD_LIT_MAX_START: usize = (CMD_WIN - CMD_QUAD) * 15; // 1860 (never trips during 128 cmds)
-#[cfg(all(
-    any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        target_arch = "aarch64",
-        target_arch = "wasm32"
-    ),
-    feature = "simd"
-))]
-const CMD_LIT_WIN: usize = CMD_WIN * 15 + 16; // 1936 (1860 + 4*15 + 16 = 1936)
-#[cfg(all(
-    any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        target_arch = "aarch64",
-        target_arch = "wasm32"
-    ),
-    feature = "simd"
-))]
-const CMD_QUAD_OUT_GUARD: usize = CMD_QUAD * 63 + 32; // 284 (matches `& 63` mask bound)
-#[cfg(all(
-    any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        target_arch = "aarch64",
-        target_arch = "wasm32"
-    ),
-    feature = "simd"
-))]
-const CMD_END_MARGIN: usize = (CMD_QUAD - 1) * 47 + 1; // 142 (ensures cmd 3 starts < end)
-#[cfg(all(
-    any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        target_arch = "aarch64",
-        target_arch = "wasm32"
-    ),
-    feature = "simd"
-))]
-const CMD_OUT_32K: usize = 1 << 15;
-#[cfg(all(
-    any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        target_arch = "aarch64",
-        target_arch = "wasm32"
-    ),
-    feature = "simd"
-))]
-const CMD_OUT_64K: usize = 1 << 16;
-#[cfg(all(
-    any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        target_arch = "aarch64",
-        target_arch = "wasm32"
-    ),
-    feature = "simd"
-))]
-const CMD_OUT_256K: usize = 1 << 18;
-#[cfg(all(
-    any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        target_arch = "aarch64",
-        target_arch = "wasm32"
-    ),
-    feature = "simd"
-))]
-const CMD_OUT_1M: usize = 1 << 20;
 
 #[cfg(feature = "simd")]
 #[attune(v3, import_intrinsics)]
@@ -3163,7 +3051,8 @@ fn merge_and_run_scalar<const SUB: bool, const BATCH_CAP: usize>(
 
 // Experimental naked x86_64 command batch kernels behind `__asm-commands`.
 #[cfg(all(
-    all(target_arch = "x86_64", target_feature = "sse2"),
+    target_arch = "x86_64",
+    target_feature = "sse2",
     feature = "simd",
     feature = "__asm-commands",
     not(feature = "forbid-unsafe")
@@ -3183,7 +3072,8 @@ struct CommandBatch {
 }
 
 #[cfg(all(
-    all(target_arch = "x86_64", target_feature = "sse2"),
+    target_arch = "x86_64",
+    target_feature = "sse2",
     feature = "simd",
     feature = "__asm-commands",
     not(feature = "forbid-unsafe")
@@ -3202,7 +3092,8 @@ const _: () = {
 };
 
 #[cfg(all(
-    all(target_arch = "x86_64", target_feature = "sse2"),
+    target_arch = "x86_64",
+    target_feature = "sse2",
     feature = "simd",
     feature = "__asm-commands",
     not(feature = "forbid-unsafe")
@@ -3353,7 +3244,8 @@ unsafe extern "C" fn commands_batch_naked(params: *mut CommandBatch) -> u64 {
 }
 
 #[cfg(all(
-    all(target_arch = "x86_64", target_feature = "sse2"),
+    target_arch = "x86_64",
+    target_feature = "sse2",
     feature = "simd",
     feature = "__asm-commands",
     not(feature = "forbid-unsafe")
@@ -4786,7 +4678,7 @@ const fn delta_rep_mask(stride: usize) -> [u8; 16] {
 
 #[cfg(feature = "simd")]
 #[attune(wrap, import_intrinsics, inline(never))]
-fn delta_restore_v3(_t: X64V3Token, out: &mut [u8], at: usize, stride: usize) {
+fn delta_restore_v3_t(_t: X64V3Token, out: &mut [u8], at: usize, stride: usize) {
     if stride == 0 || at < stride || at >= out.len() {
         return;
     }
@@ -4903,7 +4795,7 @@ fn delta_restore_v3(_t: X64V3Token, out: &mut [u8], at: usize, stride: usize) {
 
 #[cfg(feature = "simd")]
 #[attune(wrap, import_intrinsics, inline(never))]
-fn delta_restore_neon(_t: NeonToken, out: &mut [u8], at: usize, stride: usize) {
+fn delta_restore_neon_t(_t: NeonToken, out: &mut [u8], at: usize, stride: usize) {
     if stride == 0 || at < stride || at >= out.len() {
         return;
     }
@@ -5027,7 +4919,7 @@ fn delta_restore_neon(_t: NeonToken, out: &mut [u8], at: usize, stride: usize) {
 
 #[cfg(feature = "simd")]
 #[attune(wrap, import_intrinsics, inline(never))]
-fn delta_restore_wasm128(_t: Wasm128Token, out: &mut [u8], at: usize, stride: usize) {
+fn delta_restore_wasm128_t(_t: Wasm128Token, out: &mut [u8], at: usize, stride: usize) {
     if stride == 0 || at < stride || at >= out.len() {
         return;
     }
@@ -5241,29 +5133,13 @@ fn delta_restore_cell(token: Token, out: &mut [u8], at: usize, stride: usize) {
 }
 
 pub(crate) fn delta_restore(out: &mut [u8], at: usize, stride: usize) {
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
-    if let Some(t) = X64V3Token::summon()
-        && stride <= 32
-    {
-        delta_restore_v3(t, out, at, stride);
-        return;
-    }
-    #[cfg(all(target_arch = "aarch64", feature = "simd"))]
-    if let Some(t) = NeonToken::summon()
-        && stride <= 32
-    {
-        delta_restore_neon(t, out, at, stride);
-        return;
-    }
-    #[cfg(all(target_arch = "wasm32", feature = "simd"))]
-    if let Some(t) = Wasm128Token::summon()
-        && stride <= 32
-    {
-        delta_restore_wasm128(t, out, at, stride);
-        return;
-    }
     #[cfg(feature = "simd")]
-    {
+    if stride <= 32 {
+        attuned!(
+            delta_restore(out, at, stride),
+            names(_scalar_t = delta_restore_cell_scalar_t)
+        );
+    } else {
         attuned!(delta_restore_cell(out, at, stride));
     }
     #[cfg(not(feature = "simd"))]
