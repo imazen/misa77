@@ -19,15 +19,9 @@ use crate::encode::block_coder::{
     CMD_OF, COST_INF, ENC_WINDOW, INITIAL_DIS, MAX_LIT, MIN_DIS, MIN_NEW_TOK_MATCH_LEN, PRICE_UNIT,
     PriceTable, RUN_TAB, Streams, TK_LIT, TK_REP, Token, kind_of, min_len,
 };
-#[cfg(all(target_arch = "aarch64", feature = "simd"))]
-use crate::encode::simd_ops::{eqmask8_neon, lcp_long_neon, lcp32_neon, rowpush8_neon};
 use crate::encode::simd_ops::{
     eqmask8_scalar, lcp_long_scalar, lcp32_scalar, relax_mid_scalar, rowpush8_scalar,
 };
-#[cfg(all(target_arch = "x86_64", feature = "simd"))]
-use crate::encode::simd_ops::{eqmask8_v3, lcp_long_v3, lcp32_v3, relax_mid_v3, rowpush8_v3};
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-use crate::encode::simd_ops::{eqmask8_v4, lcp_long_v4, lcp32_v4, relax_mid_v4, rowpush8_v4};
 use crate::error::CompressionError;
 use crate::header::{BLOCK, ENTROPY_TAG, PREFIX, SMALL, SUFFIX};
 
@@ -441,13 +435,14 @@ macro_rules! entropy_fast_body {
 
 #[cfg(feature = "avx512")]
 #[attune(wrap, cfg(avx512), inline(never))]
-fn entropy_fast_v4(
+fn entropy_fast_v4_t(
     _t: X64V4Token,
     state: &mut FastState,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
     stop: &impl Stop,
 ) -> Result<(), CompressionError> {
+    use crate::encode::simd_ops::{eqmask8_v4, lcp_long_v4, lcp32_v4, rowpush8_v4};
     entropy_fast_body!(
         state,
         src,
@@ -462,13 +457,14 @@ fn entropy_fast_v4(
 
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn entropy_fast_v3(
+fn entropy_fast_v3_t(
     _t: X64V3Token,
     state: &mut FastState,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
     stop: &impl Stop,
 ) -> Result<(), CompressionError> {
+    use crate::encode::simd_ops::{eqmask8_v3, lcp_long_v3, lcp32_v3, rowpush8_v3};
     entropy_fast_body!(
         state,
         src,
@@ -483,13 +479,14 @@ fn entropy_fast_v3(
 
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn entropy_fast_neon(
+fn entropy_fast_neon_t(
     _t: NeonToken,
     state: &mut FastState,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
     stop: &impl Stop,
 ) -> Result<(), CompressionError> {
+    use crate::encode::simd_ops::{eqmask8_neon, lcp_long_neon, lcp32_neon, rowpush8_neon};
     entropy_fast_body!(
         state,
         src,
@@ -503,7 +500,8 @@ fn entropy_fast_neon(
 }
 
 #[inline(never)]
-fn entropy_fast_scalar(
+fn entropy_fast_scalar_t(
+    #[cfg(feature = "simd")] _token: ScalarToken,
     state: &mut FastState,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
@@ -535,29 +533,16 @@ pub(crate) fn encode_fast(
     let mut writer = OutputWriter::new(output);
     writer.write_slice(&header.to_le_bytes())?;
 
-    #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-    if let Some(t) = X64V4Token::summon() {
-        entropy_fast_v4(t, state, input, &mut writer, stop)?;
-    } else if let Some(t) = X64V3Token::summon() {
-        entropy_fast_v3(t, state, input, &mut writer, stop)?;
-    } else {
-        entropy_fast_scalar(state, input, &mut writer, stop)?;
-    }
-    #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
-    if let Some(t) = X64V3Token::summon() {
-        entropy_fast_v3(t, state, input, &mut writer, stop)?;
-    } else {
-        entropy_fast_scalar(state, input, &mut writer, stop)?;
-    }
-    #[cfg(all(target_arch = "aarch64", feature = "simd"))]
-    if let Some(t) = NeonToken::summon() {
-        entropy_fast_neon(t, state, input, &mut writer, stop)?;
-    } else {
-        entropy_fast_scalar(state, input, &mut writer, stop)?;
-    }
-    #[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd")))]
+    #[cfg(feature = "simd")]
     {
-        entropy_fast_scalar(state, input, &mut writer, stop)?;
+        attuned!(
+            entropy_fast(state, input, &mut writer, stop),
+            [_v4(cfg(avx512)), _v3, _neon, _scalar]
+        )?;
+    }
+    #[cfg(not(feature = "simd"))]
+    {
+        entropy_fast_scalar_t(state, input, &mut writer, stop)?;
     }
 
     writer.write_slice(&input[..PREFIX])?;
@@ -1327,13 +1312,14 @@ macro_rules! entropy_mid_body {
 
 #[cfg(feature = "avx512")]
 #[attune(wrap, cfg(avx512), inline(never))]
-fn entropy_mid_v4(
+fn entropy_mid_v4_t(
     _t: X64V4Token,
     state: &mut MidState,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
     stop: &impl Stop,
 ) -> Result<(), CompressionError> {
+    use crate::encode::simd_ops::{lcp_long_v4, lcp32_v4, relax_mid_v4};
     entropy_mid_body!(
         state,
         src,
@@ -1347,13 +1333,14 @@ fn entropy_mid_v4(
 
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn entropy_mid_v3(
+fn entropy_mid_v3_t(
     _t: X64V3Token,
     state: &mut MidState,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
     stop: &impl Stop,
 ) -> Result<(), CompressionError> {
+    use crate::encode::simd_ops::{lcp_long_v3, lcp32_v3, relax_mid_v3};
     entropy_mid_body!(
         state,
         src,
@@ -1370,13 +1357,14 @@ fn entropy_mid_v3(
 // keeping `relax_mid_scalar`.
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn entropy_mid_neon(
+fn entropy_mid_neon_t(
     _t: NeonToken,
     state: &mut MidState,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
     stop: &impl Stop,
 ) -> Result<(), CompressionError> {
+    use crate::encode::simd_ops::{lcp_long_neon, lcp32_neon};
     entropy_mid_body!(
         state,
         src,
@@ -1389,7 +1377,8 @@ fn entropy_mid_neon(
 }
 
 #[inline(never)]
-fn entropy_mid_scalar(
+fn entropy_mid_scalar_t(
+    #[cfg(feature = "simd")] _token: ScalarToken,
     state: &mut MidState,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
@@ -1420,29 +1409,16 @@ pub(crate) fn encode_mid(
     let mut writer = OutputWriter::new(output);
     writer.write_slice(&header.to_le_bytes())?;
 
-    #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-    if let Some(t) = X64V4Token::summon() {
-        entropy_mid_v4(t, state, input, &mut writer, stop)?;
-    } else if let Some(t) = X64V3Token::summon() {
-        entropy_mid_v3(t, state, input, &mut writer, stop)?;
-    } else {
-        entropy_mid_scalar(state, input, &mut writer, stop)?;
-    }
-    #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
-    if let Some(t) = X64V3Token::summon() {
-        entropy_mid_v3(t, state, input, &mut writer, stop)?;
-    } else {
-        entropy_mid_scalar(state, input, &mut writer, stop)?;
-    }
-    #[cfg(all(target_arch = "aarch64", feature = "simd"))]
-    if let Some(t) = NeonToken::summon() {
-        entropy_mid_neon(t, state, input, &mut writer, stop)?;
-    } else {
-        entropy_mid_scalar(state, input, &mut writer, stop)?;
-    }
-    #[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd")))]
+    #[cfg(feature = "simd")]
     {
-        entropy_mid_scalar(state, input, &mut writer, stop)?;
+        attuned!(
+            entropy_mid(state, input, &mut writer, stop),
+            [_v4(cfg(avx512)), _v3, _neon, _scalar]
+        )?;
+    }
+    #[cfg(not(feature = "simd"))]
+    {
+        entropy_mid_scalar_t(state, input, &mut writer, stop)?;
     }
 
     writer.write_slice(&input[..PREFIX])?;

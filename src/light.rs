@@ -10,8 +10,8 @@
 //! `src/compressor_zoo/light_blitz_cimpl.h`.
 //! Copyright (c) 2026 Shreyas Ghildiyal. See `LICENSE-MIT`.
 
-#[cfg(all(target_arch = "x86_64", feature = "simd"))]
-use archmage::{SimdToken, X64V3Token};
+#[cfg(feature = "simd")]
+use archmage::X64V3Token;
 use enough::Stop;
 
 use crate::error::DecompressionError;
@@ -552,7 +552,7 @@ fn checked_step_v3(
 
 #[inline(always)]
 fn decode_impl<const USE_V3_STEP: bool>(
-    #[cfg(all(target_arch = "x86_64", feature = "simd"))] v3: Option<X64V3Token>,
+    #[cfg(feature = "simd")] _v3: Option<X64V3Token>,
     src: &[u8],
     dst: &mut [u8],
     suffix_start: usize,
@@ -566,8 +566,8 @@ fn decode_impl<const USE_V3_STEP: bool>(
     };
 
     let call_checked = |cursor: &mut Cursor, dst: &mut [u8]| -> Result<(), DecompressionError> {
-        #[cfg(all(target_arch = "x86_64", feature = "simd"))]
-        if USE_V3_STEP && let Some(tok) = v3 {
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
+        if USE_V3_STEP && let Some(tok) = _v3 {
             return checked_step_v3(tok, src, dst, cursor, token_output_end);
         }
         checked_step_scalar(src, dst, cursor, token_output_end)
@@ -670,7 +670,7 @@ fn decode_impl<const USE_V3_STEP: bool>(
 
 #[cfg(feature = "simd")]
 #[archmage::attune(wrap, inline(never))]
-fn decode_v3(
+fn decode_v3_t(
     token: X64V3Token,
     src: &[u8],
     dst: &mut [u8],
@@ -682,7 +682,8 @@ fn decode_v3(
 }
 
 #[inline(never)]
-fn decode_scalar(
+fn decode_scalar_t(
+    #[cfg(feature = "simd")] _token: archmage::ScalarToken,
     src: &[u8],
     dst: &mut [u8],
     suffix_start: usize,
@@ -690,7 +691,7 @@ fn decode_scalar(
     stop: &impl Stop,
 ) -> Result<(), DecompressionError> {
     decode_impl::<false>(
-        #[cfg(all(target_arch = "x86_64", feature = "simd"))]
+        #[cfg(feature = "simd")]
         None,
         src,
         dst,
@@ -730,9 +731,15 @@ pub(crate) fn decode(
     let suffix_start = src.len() - literal_suffix_cnt;
     let token_output_end = dst.len() - literal_suffix_cnt;
 
-    #[cfg(all(target_arch = "x86_64", feature = "simd"))]
-    if let Some(token) = X64V3Token::summon() {
-        return decode_v3(token, src, dst, suffix_start, token_output_end, stop);
+    #[cfg(feature = "simd")]
+    {
+        archmage::attuned!(
+            decode(src, dst, suffix_start, token_output_end, stop),
+            [_v3, _scalar]
+        )
     }
-    decode_scalar(src, dst, suffix_start, token_output_end, stop)
+    #[cfg(not(feature = "simd"))]
+    {
+        decode_scalar_t(src, dst, suffix_start, token_output_end, stop)
+    }
 }

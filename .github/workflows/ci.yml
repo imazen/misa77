@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown,x86_64-unknown-none
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Test no_std zero-alloc (Light + Heavy)
         run: cargo test --no-default-features
@@ -66,6 +66,10 @@ jobs:
         run: |
           cargo test --features __asm-commands
           cargo test --features __asm-commands,forbid-unsafe
+      - name: Check bare-metal x86-64 without SSE2
+        run: |
+          cargo check --lib --target x86_64-unknown-none --no-default-features --features alloc,simd,forbid-unsafe
+          cargo check --lib --target x86_64-unknown-none --no-default-features --features alloc,simd,forbid-unsafe,compress
       - name: Check wasm32-unknown-unknown (no_std, alloc, simd128)
         run: |
           cargo check --target wasm32-unknown-unknown --no-default-features

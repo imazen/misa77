@@ -8,7 +8,7 @@
 //! `src/codebook.h`, `src/format.h`, and `src/decompressor_zoo/heavy_safe_dimpl.h`.
 //! Copyright (c) 2026 Shreyas Ghildiyal. See `LICENSE-MIT`.
 
-#[cfg(all(target_arch = "x86_64", feature = "simd"))]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
 use archmage::{SimdToken, X64V3Token};
 use enough::Stop;
 
@@ -1323,11 +1323,12 @@ fn load_u24(buf: &[u8], at: usize) -> Option<usize> {
 
 #[inline(never)]
 fn decode_impl<const SMALL_BOOK: bool>(
-    #[cfg(all(target_arch = "x86_64", feature = "simd"))] v3: Option<X64V3Token>,
     src: &[u8],
     dst: &mut [u8],
     stop: &impl Stop,
 ) -> Result<(), DecompressionError> {
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
+    let v3 = X64V3Token::summon();
     let tables = if SMALL_BOOK { &TABLES_S } else { &TABLES_A };
     let out_end = dst.len();
     let out_lim = out_end - HEAVY_LITERAL_SUFFIX;
@@ -1348,7 +1349,7 @@ fn decode_impl<const SMALL_BOOK: bool>(
                       lp_end: usize,
                       out_lim: usize|
      -> Result<bool, DecompressionError> {
-        #[cfg(all(target_arch = "x86_64", feature = "simd"))]
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
         if let Some(tok) = v3 {
             return handle_big_v3(tok, tables, src, dst, cur, lp_end, out_lim);
         }
@@ -1391,7 +1392,11 @@ fn decode_impl<const SMALL_BOOK: bool>(
                         loop {
                             stop.check()?;
                             let exit = {
-                                #[cfg(all(target_arch = "x86_64", feature = "simd"))]
+                                #[cfg(all(
+                                    target_arch = "x86_64",
+                                    target_feature = "sse2",
+                                    feature = "simd"
+                                ))]
                                 if let Some(tok) = v3 {
                                     run_window_fixed_v3::<SMALL_BOOK, $win_sz, $with_hist>(
                                         tok, src, dst, cp_end, op_end, lp_end, out_lim, &mut cur,
@@ -1401,7 +1406,11 @@ fn decode_impl<const SMALL_BOOK: bool>(
                                         src, dst, cp_end, op_end, lp_end, out_lim, &mut cur,
                                     )?
                                 }
-                                #[cfg(not(all(target_arch = "x86_64", feature = "simd")))]
+                                #[cfg(not(all(
+                                    target_arch = "x86_64",
+                                    target_feature = "sse2",
+                                    feature = "simd"
+                                )))]
                                 {
                                     run_window_fixed_scalar::<SMALL_BOOK, $win_sz, $with_hist>(
                                         src, dst, cp_end, op_end, lp_end, out_lim, &mut cur,
@@ -1441,7 +1450,11 @@ fn decode_impl<const SMALL_BOOK: bool>(
                 loop {
                     stop.check()?;
                     let exit = {
-                        #[cfg(all(target_arch = "x86_64", feature = "simd"))]
+                        #[cfg(all(
+                            target_arch = "x86_64",
+                            target_feature = "sse2",
+                            feature = "simd"
+                        ))]
                         if let Some(tok) = v3 {
                             run_block_v3(
                                 tok, tables, src, dst, cp_end, op_end, lp_end, out_lim, &mut cur,
@@ -1451,7 +1464,11 @@ fn decode_impl<const SMALL_BOOK: bool>(
                                 tables, src, dst, cp_end, op_end, lp_end, out_lim, &mut cur,
                             )?
                         }
-                        #[cfg(not(all(target_arch = "x86_64", feature = "simd")))]
+                        #[cfg(not(all(
+                            target_arch = "x86_64",
+                            target_feature = "sse2",
+                            feature = "simd"
+                        )))]
                         {
                             run_block_scalar(
                                 tables, src, dst, cp_end, op_end, lp_end, out_lim, &mut cur,
@@ -1521,23 +1538,9 @@ pub(crate) fn decode(
         return Ok(());
     }
 
-    #[cfg(all(target_arch = "x86_64", feature = "simd"))]
-    let v3 = X64V3Token::summon();
     if use_small_book {
-        decode_impl::<true>(
-            #[cfg(all(target_arch = "x86_64", feature = "simd"))]
-            v3,
-            src,
-            dst,
-            stop,
-        )
+        decode_impl::<true>(src, dst, stop)
     } else {
-        decode_impl::<false>(
-            #[cfg(all(target_arch = "x86_64", feature = "simd"))]
-            v3,
-            src,
-            dst,
-            stop,
-        )
+        decode_impl::<false>(src, dst, stop)
     }
 }

@@ -16,15 +16,9 @@ use enough::Stop;
 
 use crate::encode::OutputWriter;
 use crate::encode::sais::{Liveset, Sais, liveset_build_with};
-#[cfg(all(target_arch = "aarch64", feature = "simd"))]
-use crate::encode::simd_ops::{lcp_long_neon, lcp32_neon, liveset_word64_neon, submask16_neon};
 use crate::encode::simd_ops::{
     lcp_long_scalar, lcp32_scalar, liveset_word64_scalar, submask16_scalar,
 };
-#[cfg(all(target_arch = "x86_64", feature = "simd"))]
-use crate::encode::simd_ops::{lcp_long_v3, lcp32_v3, liveset_word64_v3, submask16_v3};
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-use crate::encode::simd_ops::{lcp_long_v4, lcp32_v4, liveset_word64_v4, submask16_v4};
 use crate::error::CompressionError;
 use crate::header::{
     HEADER_SIZE, LIGHT_LITERAL_SUFFIX, LIGHT_SMALL_LIM, LIGHT_TAG, StreamFormat, compress_bound,
@@ -476,42 +470,46 @@ macro_rules! light_blitz_body {
 
 #[cfg(feature = "avx512")]
 #[attune(wrap, cfg(avx512), inline(never))]
-fn blitz_v4(
+fn blitz_v4_t(
     _t: X64V4Token,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
     stop: &impl Stop,
 ) -> Result<usize, CompressionError> {
+    use crate::encode::simd_ops::lcp32_v4;
     light_blitz_body!(input, dst, state, stop, lcp32_v4)
 }
 
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn blitz_v3(
+fn blitz_v3_t(
     _t: X64V3Token,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
     stop: &impl Stop,
 ) -> Result<usize, CompressionError> {
+    use crate::encode::simd_ops::lcp32_v3;
     light_blitz_body!(input, dst, state, stop, lcp32_v3)
 }
 
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn blitz_neon(
+fn blitz_neon_t(
     _t: NeonToken,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
     stop: &impl Stop,
 ) -> Result<usize, CompressionError> {
+    use crate::encode::simd_ops::lcp32_neon;
     light_blitz_body!(input, dst, state, stop, lcp32_neon)
 }
 
 #[inline(never)]
-fn blitz_scalar(
+fn blitz_scalar_t(
+    #[cfg(feature = "simd")] _token: ScalarToken,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
@@ -531,21 +529,17 @@ pub(crate) fn encode_blitz(
         return encode_small(input, output);
     }
     run_direct_or_scratch(input, output, state, |inp, dst, st| {
-        #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-        if let Some(t) = X64V4Token::summon() {
-            return blitz_v4(t, inp, dst, st, stop);
-        } else if let Some(t) = X64V3Token::summon() {
-            return blitz_v3(t, inp, dst, st, stop);
+        #[cfg(feature = "simd")]
+        {
+            attuned!(
+                blitz(inp, dst, st, stop),
+                [_v4(cfg(avx512)), _v3, _neon, _scalar]
+            )
         }
-        #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
-        if let Some(t) = X64V3Token::summon() {
-            return blitz_v3(t, inp, dst, st, stop);
+        #[cfg(not(feature = "simd"))]
+        {
+            blitz_scalar_t(inp, dst, st, stop)
         }
-        #[cfg(all(target_arch = "aarch64", feature = "simd"))]
-        if let Some(t) = NeonToken::summon() {
-            return blitz_neon(t, inp, dst, st, stop);
-        }
-        blitz_scalar(inp, dst, st, stop)
     })
 }
 
@@ -746,42 +740,46 @@ macro_rules! light_swift_body {
 
 #[cfg(feature = "avx512")]
 #[attune(wrap, cfg(avx512), inline(never))]
-fn swift_v4(
+fn swift_v4_t(
     _t: X64V4Token,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
     stop: &impl Stop,
 ) -> Result<usize, CompressionError> {
+    use crate::encode::simd_ops::lcp32_v4;
     light_swift_body!(input, dst, state, stop, lcp32_v4)
 }
 
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn swift_v3(
+fn swift_v3_t(
     _t: X64V3Token,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
     stop: &impl Stop,
 ) -> Result<usize, CompressionError> {
+    use crate::encode::simd_ops::lcp32_v3;
     light_swift_body!(input, dst, state, stop, lcp32_v3)
 }
 
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn swift_neon(
+fn swift_neon_t(
     _t: NeonToken,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
     stop: &impl Stop,
 ) -> Result<usize, CompressionError> {
+    use crate::encode::simd_ops::lcp32_neon;
     light_swift_body!(input, dst, state, stop, lcp32_neon)
 }
 
 #[inline(never)]
-fn swift_scalar(
+fn swift_scalar_t(
+    #[cfg(feature = "simd")] _token: ScalarToken,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
@@ -801,21 +799,17 @@ pub(crate) fn encode_swift(
         return encode_small(input, output);
     }
     run_direct_or_scratch(input, output, state, |inp, dst, st| {
-        #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-        if let Some(t) = X64V4Token::summon() {
-            return swift_v4(t, inp, dst, st, stop);
-        } else if let Some(t) = X64V3Token::summon() {
-            return swift_v3(t, inp, dst, st, stop);
+        #[cfg(feature = "simd")]
+        {
+            attuned!(
+                swift(inp, dst, st, stop),
+                [_v4(cfg(avx512)), _v3, _neon, _scalar]
+            )
         }
-        #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
-        if let Some(t) = X64V3Token::summon() {
-            return swift_v3(t, inp, dst, st, stop);
+        #[cfg(not(feature = "simd"))]
+        {
+            swift_scalar_t(inp, dst, st, stop)
         }
-        #[cfg(all(target_arch = "aarch64", feature = "simd"))]
-        if let Some(t) = NeonToken::summon() {
-            return swift_neon(t, inp, dst, st, stop);
-        }
-        swift_scalar(inp, dst, st, stop)
     })
 }
 
@@ -1030,42 +1024,46 @@ macro_rules! light_loose_body {
 
 #[cfg(feature = "avx512")]
 #[attune(wrap, cfg(avx512), inline(never))]
-fn loose_v4(
+fn loose_v4_t(
     _t: X64V4Token,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
     stop: &impl Stop,
 ) -> Result<usize, CompressionError> {
+    use crate::encode::simd_ops::{lcp32_v4, submask16_v4};
     light_loose_body!(input, dst, state, stop, lcp32_v4, submask16_v4)
 }
 
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn loose_v3(
+fn loose_v3_t(
     _t: X64V3Token,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
     stop: &impl Stop,
 ) -> Result<usize, CompressionError> {
+    use crate::encode::simd_ops::{lcp32_v3, submask16_v3};
     light_loose_body!(input, dst, state, stop, lcp32_v3, submask16_v3)
 }
 
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn loose_neon(
+fn loose_neon_t(
     _t: NeonToken,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
     stop: &impl Stop,
 ) -> Result<usize, CompressionError> {
+    use crate::encode::simd_ops::{lcp32_neon, submask16_neon};
     light_loose_body!(input, dst, state, stop, lcp32_neon, submask16_neon)
 }
 
 #[inline(never)]
-fn loose_scalar(
+fn loose_scalar_t(
+    #[cfg(feature = "simd")] _token: ScalarToken,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
@@ -1085,21 +1083,17 @@ pub(crate) fn encode_loose(
         return encode_small(input, output);
     }
     run_direct_or_scratch(input, output, state, |inp, dst, st| {
-        #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-        if let Some(t) = X64V4Token::summon() {
-            return loose_v4(t, inp, dst, st, stop);
-        } else if let Some(t) = X64V3Token::summon() {
-            return loose_v3(t, inp, dst, st, stop);
+        #[cfg(feature = "simd")]
+        {
+            attuned!(
+                loose(inp, dst, st, stop),
+                [_v4(cfg(avx512)), _v3, _neon, _scalar]
+            )
         }
-        #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
-        if let Some(t) = X64V3Token::summon() {
-            return loose_v3(t, inp, dst, st, stop);
+        #[cfg(not(feature = "simd"))]
+        {
+            loose_scalar_t(inp, dst, st, stop)
         }
-        #[cfg(all(target_arch = "aarch64", feature = "simd"))]
-        if let Some(t) = NeonToken::summon() {
-            return loose_neon(t, inp, dst, st, stop);
-        }
-        loose_scalar(inp, dst, st, stop)
     })
 }
 
@@ -1309,42 +1303,46 @@ macro_rules! light_keen_body {
 
 #[cfg(feature = "avx512")]
 #[attune(wrap, cfg(avx512), inline(never))]
-fn keen_v4(
+fn keen_v4_t(
     _t: X64V4Token,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
     stop: &impl Stop,
 ) -> Result<usize, CompressionError> {
+    use crate::encode::simd_ops::lcp32_v4;
     light_keen_body!(input, dst, state, stop, lcp32_v4)
 }
 
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn keen_v3(
+fn keen_v3_t(
     _t: X64V3Token,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
     stop: &impl Stop,
 ) -> Result<usize, CompressionError> {
+    use crate::encode::simd_ops::lcp32_v3;
     light_keen_body!(input, dst, state, stop, lcp32_v3)
 }
 
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn keen_neon(
+fn keen_neon_t(
     _t: NeonToken,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
     stop: &impl Stop,
 ) -> Result<usize, CompressionError> {
+    use crate::encode::simd_ops::lcp32_neon;
     light_keen_body!(input, dst, state, stop, lcp32_neon)
 }
 
 #[inline(never)]
-fn keen_scalar(
+fn keen_scalar_t(
+    #[cfg(feature = "simd")] _token: ScalarToken,
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
@@ -1364,21 +1362,17 @@ pub(crate) fn encode_keen(
         return encode_small(input, output);
     }
     run_direct_or_scratch(input, output, state, |inp, dst, st| {
-        #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-        if let Some(t) = X64V4Token::summon() {
-            return keen_v4(t, inp, dst, st, stop);
-        } else if let Some(t) = X64V3Token::summon() {
-            return keen_v3(t, inp, dst, st, stop);
+        #[cfg(feature = "simd")]
+        {
+            attuned!(
+                keen(inp, dst, st, stop),
+                [_v4(cfg(avx512)), _v3, _neon, _scalar]
+            )
         }
-        #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
-        if let Some(t) = X64V3Token::summon() {
-            return keen_v3(t, inp, dst, st, stop);
+        #[cfg(not(feature = "simd"))]
+        {
+            keen_scalar_t(inp, dst, st, stop)
         }
-        #[cfg(all(target_arch = "aarch64", feature = "simd"))]
-        if let Some(t) = NeonToken::summon() {
-            return keen_neon(t, inp, dst, st, stop);
-        }
-        keen_scalar(inp, dst, st, stop)
     })
 }
 
@@ -1597,39 +1591,43 @@ macro_rules! light_optimal_body {
 
 #[cfg(feature = "avx512")]
 #[attune(wrap, cfg(avx512), inline(never))]
-fn optimal_v4(
+fn optimal_v4_t(
     _t: X64V4Token,
     input: &[u8],
     state: &mut State,
     stop: &impl Stop,
 ) -> Result<usize, CompressionError> {
+    use crate::encode::simd_ops::{lcp_long_v4, liveset_word64_v4};
     light_optimal_body!(input, state, stop, lcp_long_v4, liveset_word64_v4)
 }
 
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn optimal_v3(
+fn optimal_v3_t(
     _t: X64V3Token,
     input: &[u8],
     state: &mut State,
     stop: &impl Stop,
 ) -> Result<usize, CompressionError> {
+    use crate::encode::simd_ops::{lcp_long_v3, liveset_word64_v3};
     light_optimal_body!(input, state, stop, lcp_long_v3, liveset_word64_v3)
 }
 
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn optimal_neon(
+fn optimal_neon_t(
     _t: NeonToken,
     input: &[u8],
     state: &mut State,
     stop: &impl Stop,
 ) -> Result<usize, CompressionError> {
+    use crate::encode::simd_ops::{lcp_long_neon, liveset_word64_neon};
     light_optimal_body!(input, state, stop, lcp_long_neon, liveset_word64_neon)
 }
 
 #[inline(never)]
-fn optimal_scalar(
+fn optimal_scalar_t(
+    #[cfg(feature = "simd")] _token: ScalarToken,
     input: &[u8],
     state: &mut State,
     stop: &impl Stop,
@@ -1648,29 +1646,16 @@ pub(crate) fn encode_optimal(
         return encode_small(input, output);
     }
     let lit = {
-        #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-        if let Some(t) = X64V4Token::summon() {
-            optimal_v4(t, input, state, stop)?
-        } else if let Some(t) = X64V3Token::summon() {
-            optimal_v3(t, input, state, stop)?
-        } else {
-            optimal_scalar(input, state, stop)?
-        }
-        #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
-        if let Some(t) = X64V3Token::summon() {
-            optimal_v3(t, input, state, stop)?
-        } else {
-            optimal_scalar(input, state, stop)?
-        }
-        #[cfg(all(target_arch = "aarch64", feature = "simd"))]
-        if let Some(t) = NeonToken::summon() {
-            optimal_neon(t, input, state, stop)?
-        } else {
-            optimal_scalar(input, state, stop)?
-        }
-        #[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd")))]
+        #[cfg(feature = "simd")]
         {
-            optimal_scalar(input, state, stop)?
+            attuned!(
+                optimal(input, state, stop),
+                [_v4(cfg(avx512)), _v3, _neon, _scalar]
+            )?
+        }
+        #[cfg(not(feature = "simd"))]
+        {
+            optimal_scalar_t(input, state, stop)?
         }
     };
     finish_stream(input, &state.ctrl, &state.lit_spans, lit, output)

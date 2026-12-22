@@ -20,13 +20,7 @@ use crate::encode::block_coder::{
     INITIAL_DIS, MAX_LIT, MIN_DIS, MIN_NEW_TOK_MATCH_LEN, PriceTable, RUN_TAB, Streams, TK_LIT,
     TK_REP, Token, class_of, histogram, kind_of, min_len,
 };
-#[cfg(all(target_arch = "aarch64", feature = "simd"))]
-use crate::encode::simd_ops::lcp_long_neon;
 use crate::encode::simd_ops::{lcp_long_scalar, log2_f64, relax_opt_scalar};
-#[cfg(all(target_arch = "x86_64", feature = "simd"))]
-use crate::encode::simd_ops::{lcp_long_v3, relax_opt_v3};
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-use crate::encode::simd_ops::{lcp_long_v4, relax_opt_v4};
 use crate::error::CompressionError;
 use crate::header::{BLOCK, CELL, ENTROPY_TAG, PREFIX, SMALL, SUFFIX};
 
@@ -1600,25 +1594,27 @@ macro_rules! entropy_optimal_body {
 
 #[cfg(feature = "avx512")]
 #[attune(wrap, cfg(avx512), inline(never))]
-fn entropy_opt_v4(
+fn entropy_opt_v4_t(
     _t: X64V4Token,
     state: &mut OptimalState,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
     stop: &impl Stop,
 ) -> Result<(), CompressionError> {
+    use crate::encode::simd_ops::{lcp_long_v4, relax_opt_v4};
     entropy_optimal_body!(state, src, writer, stop, lcp_long_v4, relax_opt_v4)
 }
 
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn entropy_opt_v3(
+fn entropy_opt_v3_t(
     _t: X64V3Token,
     state: &mut OptimalState,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
     stop: &impl Stop,
 ) -> Result<(), CompressionError> {
+    use crate::encode::simd_ops::{lcp_long_v3, relax_opt_v3};
     entropy_optimal_body!(state, src, writer, stop, lcp_long_v3, relax_opt_v3)
 }
 
@@ -1627,18 +1623,20 @@ fn entropy_opt_v3(
 // `relax_opt_scalar`.
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
-fn entropy_opt_neon(
+fn entropy_opt_neon_t(
     _t: NeonToken,
     state: &mut OptimalState,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
     stop: &impl Stop,
 ) -> Result<(), CompressionError> {
+    use crate::encode::simd_ops::lcp_long_neon;
     entropy_optimal_body!(state, src, writer, stop, lcp_long_neon, relax_opt_scalar)
 }
 
 #[inline(never)]
-fn entropy_opt_scalar(
+fn entropy_opt_scalar_t(
+    #[cfg(feature = "simd")] _token: ScalarToken,
     state: &mut OptimalState,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
@@ -1662,29 +1660,16 @@ pub(crate) fn encode_optimal(
         return Ok(writer.pos);
     }
 
-    #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
-    if let Some(t) = X64V4Token::summon() {
-        entropy_opt_v4(t, state, input, &mut writer, stop)?;
-    } else if let Some(t) = X64V3Token::summon() {
-        entropy_opt_v3(t, state, input, &mut writer, stop)?;
-    } else {
-        entropy_opt_scalar(state, input, &mut writer, stop)?;
-    }
-    #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
-    if let Some(t) = X64V3Token::summon() {
-        entropy_opt_v3(t, state, input, &mut writer, stop)?;
-    } else {
-        entropy_opt_scalar(state, input, &mut writer, stop)?;
-    }
-    #[cfg(all(target_arch = "aarch64", feature = "simd"))]
-    if let Some(t) = NeonToken::summon() {
-        entropy_opt_neon(t, state, input, &mut writer, stop)?;
-    } else {
-        entropy_opt_scalar(state, input, &mut writer, stop)?;
-    }
-    #[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd")))]
+    #[cfg(feature = "simd")]
     {
-        entropy_opt_scalar(state, input, &mut writer, stop)?;
+        attuned!(
+            entropy_opt(state, input, &mut writer, stop),
+            [_v4(cfg(avx512)), _v3, _neon, _scalar]
+        )?;
+    }
+    #[cfg(not(feature = "simd"))]
+    {
+        entropy_opt_scalar_t(state, input, &mut writer, stop)?;
     }
 
     writer.write_slice(&input[..PREFIX])?;
