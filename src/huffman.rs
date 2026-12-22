@@ -4,7 +4,7 @@
 //! Copyright (c) 2026 Shreyas Ghildiyal. See `LICENSE-MIT`.
 
 use alloc::boxed::Box;
-#[cfg(all(target_arch = "x86_64", feature = "simd"))]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
 use archmage::{SimdToken, X64V3Token};
 use enough::Stop;
 
@@ -250,7 +250,7 @@ pub(crate) struct Lane {
 }
 
 #[cfg(all(
-    target_arch = "x86_64",
+    all(target_arch = "x86_64", target_feature = "sse2"),
     feature = "simd",
     feature = "__asm",
     not(feature = "forbid-unsafe")
@@ -601,7 +601,7 @@ fn decode_pass6_checked_scalar<const SINGLETON: bool, const L0: usize, const CHE
 // Experimental: whole-batch twelve-lane Huffman round as one naked x86_64 asm
 // kernel behind the non-default `__asm` feature.
 #[cfg(all(
-    target_arch = "x86_64",
+    all(target_arch = "x86_64", target_feature = "sse2"),
     feature = "simd",
     feature = "__asm",
     not(feature = "forbid-unsafe")
@@ -1139,7 +1139,7 @@ fn decode_batch_v3_asm(
     (out_end as usize - final_pos as usize) / ROUND
 }
 
-#[cfg(all(target_arch = "x86_64", feature = "simd"))]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
 fn decode_batch_v3<const SINGLETON: bool>(
     token: X64V3Token,
     table: &[u16; TABLE_SIZE],
@@ -1278,7 +1278,7 @@ fn decode_batch<const SINGLETON: bool>(
     output: &mut [u8],
     rounds: usize,
 ) -> Result<usize, DecompressionError> {
-    #[cfg(all(target_arch = "x86_64", feature = "simd"))]
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
     if let Some(token) = X64V3Token::summon() {
         #[cfg(all(feature = "__unchecked", not(feature = "forbid-unsafe")))]
         if !SINGLETON {

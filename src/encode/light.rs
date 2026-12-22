@@ -21,9 +21,9 @@ use crate::encode::simd_ops::{lcp_long_neon, lcp32_neon, liveset_word64_neon, su
 use crate::encode::simd_ops::{
     lcp_long_scalar, lcp32_scalar, liveset_word64_scalar, submask16_scalar,
 };
-#[cfg(all(target_arch = "x86_64", feature = "simd"))]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
 use crate::encode::simd_ops::{lcp_long_v3, lcp32_v3, liveset_word64_v3, submask16_v3};
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
 use crate::encode::simd_ops::{lcp_long_v4, lcp32_v4, liveset_word64_v4, submask16_v4};
 use crate::error::CompressionError;
 use crate::header::{
@@ -531,13 +531,18 @@ pub(crate) fn encode_blitz(
         return encode_small(input, output);
     }
     run_direct_or_scratch(input, output, state, |inp, dst, st| {
-        #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
         if let Some(t) = X64V4Token::summon() {
             return blitz_v4(t, inp, dst, st, stop);
         } else if let Some(t) = X64V3Token::summon() {
             return blitz_v3(t, inp, dst, st, stop);
         }
-        #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
+        #[cfg(all(
+            target_arch = "x86_64",
+            target_feature = "sse2",
+            feature = "simd",
+            not(feature = "avx512")
+        ))]
         if let Some(t) = X64V3Token::summon() {
             return blitz_v3(t, inp, dst, st, stop);
         }
@@ -801,13 +806,18 @@ pub(crate) fn encode_swift(
         return encode_small(input, output);
     }
     run_direct_or_scratch(input, output, state, |inp, dst, st| {
-        #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
         if let Some(t) = X64V4Token::summon() {
             return swift_v4(t, inp, dst, st, stop);
         } else if let Some(t) = X64V3Token::summon() {
             return swift_v3(t, inp, dst, st, stop);
         }
-        #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
+        #[cfg(all(
+            target_arch = "x86_64",
+            target_feature = "sse2",
+            feature = "simd",
+            not(feature = "avx512")
+        ))]
         if let Some(t) = X64V3Token::summon() {
             return swift_v3(t, inp, dst, st, stop);
         }
@@ -1085,13 +1095,18 @@ pub(crate) fn encode_loose(
         return encode_small(input, output);
     }
     run_direct_or_scratch(input, output, state, |inp, dst, st| {
-        #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
         if let Some(t) = X64V4Token::summon() {
             return loose_v4(t, inp, dst, st, stop);
         } else if let Some(t) = X64V3Token::summon() {
             return loose_v3(t, inp, dst, st, stop);
         }
-        #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
+        #[cfg(all(
+            target_arch = "x86_64",
+            target_feature = "sse2",
+            feature = "simd",
+            not(feature = "avx512")
+        ))]
         if let Some(t) = X64V3Token::summon() {
             return loose_v3(t, inp, dst, st, stop);
         }
@@ -1364,13 +1379,18 @@ pub(crate) fn encode_keen(
         return encode_small(input, output);
     }
     run_direct_or_scratch(input, output, state, |inp, dst, st| {
-        #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
         if let Some(t) = X64V4Token::summon() {
             return keen_v4(t, inp, dst, st, stop);
         } else if let Some(t) = X64V3Token::summon() {
             return keen_v3(t, inp, dst, st, stop);
         }
-        #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
+        #[cfg(all(
+            target_arch = "x86_64",
+            target_feature = "sse2",
+            feature = "simd",
+            not(feature = "avx512")
+        ))]
         if let Some(t) = X64V3Token::summon() {
             return keen_v3(t, inp, dst, st, stop);
         }
@@ -1648,7 +1668,7 @@ pub(crate) fn encode_optimal(
         return encode_small(input, output);
     }
     let lit = {
-        #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
         if let Some(t) = X64V4Token::summon() {
             optimal_v4(t, input, state, stop)?
         } else if let Some(t) = X64V3Token::summon() {
@@ -1656,7 +1676,12 @@ pub(crate) fn encode_optimal(
         } else {
             optimal_scalar(input, state, stop)?
         }
-        #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
+        #[cfg(all(
+            target_arch = "x86_64",
+            target_feature = "sse2",
+            feature = "simd",
+            not(feature = "avx512")
+        ))]
         if let Some(t) = X64V3Token::summon() {
             optimal_v3(t, input, state, stop)?
         } else {
@@ -1668,7 +1693,13 @@ pub(crate) fn encode_optimal(
         } else {
             optimal_scalar(input, state, stop)?
         }
-        #[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd")))]
+        #[cfg(not(all(
+            any(
+                all(target_arch = "x86_64", target_feature = "sse2"),
+                target_arch = "aarch64"
+            ),
+            feature = "simd"
+        )))]
         {
             optimal_scalar(input, state, stop)?
         }

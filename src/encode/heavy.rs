@@ -17,7 +17,7 @@ use crate::encode::sais::{Liveset, Sais, liveset_build_with};
 #[cfg(all(target_arch = "aarch64", feature = "simd"))]
 use crate::encode::simd_ops::{lcp_long_neon, liveset_word64_neon, mismatch48_neon};
 use crate::encode::simd_ops::{lcp_long_scalar, liveset_word64_scalar, mismatch48_scalar};
-#[cfg(all(target_arch = "x86_64", feature = "simd"))]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
 use crate::encode::simd_ops::{lcp_long_v3, liveset_word64_v3, mismatch48_v3};
 use crate::error::CompressionError;
 use crate::header::{HEAVY_LITERAL_SUFFIX, HEAVY_SMALL_LIM, HEAVY_TAG_A, HEAVY_TAG_S};
@@ -1273,7 +1273,7 @@ pub(crate) fn encode_optimal(
         (&TABLES_A, &PARSE_BOOK_A)
     };
 
-    #[cfg(all(target_arch = "x86_64", feature = "simd"))]
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
     if let Some(t) = X64V3Token::summon() {
         heavy_opt_v3(t, state, input, &mut writer, tables, book, stop)?;
     } else {
@@ -1285,7 +1285,13 @@ pub(crate) fn encode_optimal(
     } else {
         heavy_opt_scalar(state, input, &mut writer, tables, book, stop)?;
     }
-    #[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd")))]
+    #[cfg(not(all(
+        any(
+            all(target_arch = "x86_64", target_feature = "sse2"),
+            target_arch = "aarch64"
+        ),
+        feature = "simd"
+    )))]
     {
         heavy_opt_scalar(state, input, &mut writer, tables, book, stop)?;
     }

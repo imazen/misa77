@@ -53,7 +53,7 @@ pub(crate) const COMMAND_PACK: [u8; 512] = command_pack();
 // loop, with the byte extraction executing on otherwise idle ALU ports.
 #[cfg(all(
     any(
-        target_arch = "x86_64",
+        all(target_arch = "x86_64", target_feature = "sse2"),
         target_arch = "aarch64",
         target_arch = "wasm32"
     ),
@@ -71,7 +71,7 @@ const fn command_pack16() -> [u16; 256] {
 
 #[cfg(all(
     any(
-        target_arch = "x86_64",
+        all(target_arch = "x86_64", target_feature = "sse2"),
         target_arch = "aarch64",
         target_arch = "wasm32"
     ),

@@ -23,9 +23,9 @@ use crate::encode::block_coder::{
 #[cfg(all(target_arch = "aarch64", feature = "simd"))]
 use crate::encode::simd_ops::lcp_long_neon;
 use crate::encode::simd_ops::{lcp_long_scalar, log2_f64, relax_opt_scalar};
-#[cfg(all(target_arch = "x86_64", feature = "simd"))]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
 use crate::encode::simd_ops::{lcp_long_v3, relax_opt_v3};
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
 use crate::encode::simd_ops::{lcp_long_v4, relax_opt_v4};
 use crate::error::CompressionError;
 use crate::header::{BLOCK, CELL, ENTROPY_TAG, PREFIX, SMALL, SUFFIX};
@@ -1662,7 +1662,7 @@ pub(crate) fn encode_optimal(
         return Ok(writer.pos);
     }
 
-    #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
     if let Some(t) = X64V4Token::summon() {
         entropy_opt_v4(t, state, input, &mut writer, stop)?;
     } else if let Some(t) = X64V3Token::summon() {
@@ -1670,7 +1670,12 @@ pub(crate) fn encode_optimal(
     } else {
         entropy_opt_scalar(state, input, &mut writer, stop)?;
     }
-    #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
+    #[cfg(all(
+        target_arch = "x86_64",
+        target_feature = "sse2",
+        feature = "simd",
+        not(feature = "avx512")
+    ))]
     if let Some(t) = X64V3Token::summon() {
         entropy_opt_v3(t, state, input, &mut writer, stop)?;
     } else {
@@ -1682,7 +1687,13 @@ pub(crate) fn encode_optimal(
     } else {
         entropy_opt_scalar(state, input, &mut writer, stop)?;
     }
-    #[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd")))]
+    #[cfg(not(all(
+        any(
+            all(target_arch = "x86_64", target_feature = "sse2"),
+            target_arch = "aarch64"
+        ),
+        feature = "simd"
+    )))]
     {
         entropy_opt_scalar(state, input, &mut writer, stop)?;
     }

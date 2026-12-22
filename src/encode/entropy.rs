@@ -24,9 +24,9 @@ use crate::encode::simd_ops::{eqmask8_neon, lcp_long_neon, lcp32_neon, rowpush8_
 use crate::encode::simd_ops::{
     eqmask8_scalar, lcp_long_scalar, lcp32_scalar, relax_mid_scalar, rowpush8_scalar,
 };
-#[cfg(all(target_arch = "x86_64", feature = "simd"))]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
 use crate::encode::simd_ops::{eqmask8_v3, lcp_long_v3, lcp32_v3, relax_mid_v3, rowpush8_v3};
-#[cfg(all(target_arch = "x86_64", feature = "avx512"))]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
 use crate::encode::simd_ops::{eqmask8_v4, lcp_long_v4, lcp32_v4, relax_mid_v4, rowpush8_v4};
 use crate::error::CompressionError;
 use crate::header::{BLOCK, ENTROPY_TAG, PREFIX, SMALL, SUFFIX};
@@ -535,7 +535,7 @@ pub(crate) fn encode_fast(
     let mut writer = OutputWriter::new(output);
     writer.write_slice(&header.to_le_bytes())?;
 
-    #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
     if let Some(t) = X64V4Token::summon() {
         entropy_fast_v4(t, state, input, &mut writer, stop)?;
     } else if let Some(t) = X64V3Token::summon() {
@@ -543,7 +543,12 @@ pub(crate) fn encode_fast(
     } else {
         entropy_fast_scalar(state, input, &mut writer, stop)?;
     }
-    #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
+    #[cfg(all(
+        target_arch = "x86_64",
+        target_feature = "sse2",
+        feature = "simd",
+        not(feature = "avx512")
+    ))]
     if let Some(t) = X64V3Token::summon() {
         entropy_fast_v3(t, state, input, &mut writer, stop)?;
     } else {
@@ -555,7 +560,13 @@ pub(crate) fn encode_fast(
     } else {
         entropy_fast_scalar(state, input, &mut writer, stop)?;
     }
-    #[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd")))]
+    #[cfg(not(all(
+        any(
+            all(target_arch = "x86_64", target_feature = "sse2"),
+            target_arch = "aarch64"
+        ),
+        feature = "simd"
+    )))]
     {
         entropy_fast_scalar(state, input, &mut writer, stop)?;
     }
@@ -1420,7 +1431,7 @@ pub(crate) fn encode_mid(
     let mut writer = OutputWriter::new(output);
     writer.write_slice(&header.to_le_bytes())?;
 
-    #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
     if let Some(t) = X64V4Token::summon() {
         entropy_mid_v4(t, state, input, &mut writer, stop)?;
     } else if let Some(t) = X64V3Token::summon() {
@@ -1428,7 +1439,12 @@ pub(crate) fn encode_mid(
     } else {
         entropy_mid_scalar(state, input, &mut writer, stop)?;
     }
-    #[cfg(all(target_arch = "x86_64", feature = "simd", not(feature = "avx512")))]
+    #[cfg(all(
+        target_arch = "x86_64",
+        target_feature = "sse2",
+        feature = "simd",
+        not(feature = "avx512")
+    ))]
     if let Some(t) = X64V3Token::summon() {
         entropy_mid_v3(t, state, input, &mut writer, stop)?;
     } else {
@@ -1440,7 +1456,13 @@ pub(crate) fn encode_mid(
     } else {
         entropy_mid_scalar(state, input, &mut writer, stop)?;
     }
-    #[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), feature = "simd")))]
+    #[cfg(not(all(
+        any(
+            all(target_arch = "x86_64", target_feature = "sse2"),
+            target_arch = "aarch64"
+        ),
+        feature = "simd"
+    )))]
     {
         entropy_mid_scalar(state, input, &mut writer, stop)?;
     }

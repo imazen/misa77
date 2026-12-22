@@ -10,7 +10,7 @@
 //! `src/compressor_zoo/light_blitz_cimpl.h`.
 //! Copyright (c) 2026 Shreyas Ghildiyal. See `LICENSE-MIT`.
 
-#[cfg(all(target_arch = "x86_64", feature = "simd"))]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
 use archmage::{SimdToken, X64V3Token};
 use enough::Stop;
 
@@ -552,7 +552,9 @@ fn checked_step_v3(
 
 #[inline(always)]
 fn decode_impl<const USE_V3_STEP: bool>(
-    #[cfg(all(target_arch = "x86_64", feature = "simd"))] v3: Option<X64V3Token>,
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))] v3: Option<
+        X64V3Token,
+    >,
     src: &[u8],
     dst: &mut [u8],
     suffix_start: usize,
@@ -566,7 +568,7 @@ fn decode_impl<const USE_V3_STEP: bool>(
     };
 
     let call_checked = |cursor: &mut Cursor, dst: &mut [u8]| -> Result<(), DecompressionError> {
-        #[cfg(all(target_arch = "x86_64", feature = "simd"))]
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
         if USE_V3_STEP && let Some(tok) = v3 {
             return checked_step_v3(tok, src, dst, cursor, token_output_end);
         }
@@ -690,7 +692,7 @@ fn decode_scalar(
     stop: &impl Stop,
 ) -> Result<(), DecompressionError> {
     decode_impl::<false>(
-        #[cfg(all(target_arch = "x86_64", feature = "simd"))]
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
         None,
         src,
         dst,
@@ -730,7 +732,7 @@ pub(crate) fn decode(
     let suffix_start = src.len() - literal_suffix_cnt;
     let token_output_end = dst.len() - literal_suffix_cnt;
 
-    #[cfg(all(target_arch = "x86_64", feature = "simd"))]
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
     if let Some(token) = X64V3Token::summon() {
         return decode_v3(token, src, dst, suffix_start, token_output_end, stop);
     }
