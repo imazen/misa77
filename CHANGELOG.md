@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Removed `magetypes` and its AArch64 dependency on `rustversion`. Entropy
+  delta restoration now uses `archmage` to select the existing x86-64, NEON
+  or Wasm SIMD kernel, with one scalar fallback shared by all builds.
+
 ### QUEUED BREAKING CHANGES
 
 - With default features disabled, add `decode-entropy` to read Entropy

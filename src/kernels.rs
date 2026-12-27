@@ -5102,30 +5102,17 @@ fn delta_restore_wasm128_t(_t: Wasm128Token, out: &mut [u8], at: usize, stride: 
     }
 }
 
-// entropy_safe_dimpl.h:280-299. Strides of at least 16 permit disjoint
-// 16-byte vector additions; shorter strides use ascending bytewise addition.
-#[cfg(feature = "simd")]
-#[attune(_*_t, define(u8x16))]
-fn delta_restore_cell(token: Token, out: &mut [u8], at: usize, stride: usize) {
-    if stride == 0 || at < stride || at > out.len() {
+// entropy_safe_dimpl.h:280-299. The Entropy decoder validates strides against
+// PREFIX (32); the x86-64, NEON, and Wasm128 kernels each cover 1..=32 and
+// fall back to bytewise addition for short tails or out-of-range strides.
+fn delta_restore_scalar_t(
+    #[cfg(feature = "simd")] _t: ScalarToken,
+    out: &mut [u8],
+    at: usize,
+    stride: usize,
+) {
+    if stride == 0 || at < stride || at >= out.len() {
         return;
-    }
-    let mut at = at;
-    if stride >= 16 {
-        while out.len() - at >= 16 {
-            let (history, tail) = out.split_at_mut(at);
-            let Some(previous) = history
-                .get(at - stride..)
-                .and_then(|s| s.first_chunk::<16>())
-            else {
-                break;
-            };
-            let Some(current) = tail.first_chunk_mut::<16>() else {
-                break;
-            };
-            (u8x16::load_t(token, current) + u8x16::load_t(token, previous)).store(current);
-            at += 16;
-        }
     }
     for i in at..out.len() {
         out[i] = out[i].wrapping_add(out[i - stride]);
@@ -5134,23 +5121,12 @@ fn delta_restore_cell(token: Token, out: &mut [u8], at: usize, stride: usize) {
 
 pub(crate) fn delta_restore(out: &mut [u8], at: usize, stride: usize) {
     #[cfg(feature = "simd")]
-    if stride <= 32 {
-        attuned!(
-            delta_restore(out, at, stride),
-            names(_scalar_t = delta_restore_cell_scalar_t)
-        );
-    } else {
-        attuned!(delta_restore_cell(out, at, stride));
-    }
+    attuned!(
+        delta_restore(out, at, stride),
+        [_v3, _neon, _wasm128, _scalar]
+    );
     #[cfg(not(feature = "simd"))]
-    {
-        if stride == 0 || at < stride || at > out.len() {
-            return;
-        }
-        for i in at..out.len() {
-            out[i] = out[i].wrapping_add(out[i - stride]);
-        }
-    }
+    delta_restore_scalar_t(out, at, stride);
 }
 
 #[cfg(test)]
@@ -5803,6 +5779,14 @@ mod tests {
     #[test]
     fn delta_restore_edge_starts_and_lengths() {
         let check_edges = || {
+            let original = [0x11_u8, 0x22, 0x33, 0x44, 0x55];
+            for (at, stride) in [(0, 0), (2, 0), (0, 1), (3, 4), (5, 1), (9, 1), (9, 33)] {
+                let mut buf = original;
+                delta_restore(&mut buf, at, stride);
+                assert_eq!(buf, original, "no-op edge at={at} stride={stride}");
+            }
+            delta_restore(&mut [], 0, 1);
+
             for stride in 1..=33 {
                 let starts = [stride, stride + 1, 15, 16, 17, 31, 32, 33];
                 let tails = [0usize, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 129];
