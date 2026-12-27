@@ -84,7 +84,7 @@ Full methodology, pinned peer versions, raw CSV/JSON data, and additional charts
 |--------|-----|-----------------|------------|----------------------:|
 | **Light** | `0x00` | 1–5 (pure LZ) | `no_std`, zero `alloc` | 0 B |
 | **Heavy** | `0x01` / `0x05` | 6 (pure LZ codebook) | `no_std`, zero `alloc` | 0 B |
-| **Entropy** | `0x02` | 11–13 (LZ + 12-lane Huffman + SUB/DELTA) | `no_std + alloc` | ≤ ~1 MiB |
+| **Entropy** | `0x02` | 11–13 (LZ + 12-lane Huffman + SUB/DELTA) | `decode-entropy` (supports `no_std`) | ≤ ~1 MiB |
 
 Select a mode with `Compressor::with_mode(CompressionMode::...)` or by upstream level with `Compressor::with_level(level)` (`1..=6`, `11..=13`):
 
@@ -104,7 +104,7 @@ Select a mode with `Compressor::with_mode(CompressionMode::...)` or by upstream 
 ## Bounded memory, safety & cancellation
 
 - **Safe Rust by default:** `#![forbid(unsafe_code)]` across the entire crate unless opt-in experimental x86-64 measurement features (`__unchecked`, `__asm`, `__asm-commands`) are enabled. Enabling `forbid-unsafe` unconditionally restores `#![forbid(unsafe_code)]` even under Cargo feature unification.
-- **Decompression bomb protection:** `misa77::decompress(src, max_bytes)` and `Decompressor::with_max_output_size(Some(limit))` reject oversized headers with `DecompressionError::OutputLimitExceeded` before allocating scratch or touching the output buffer.
+- **Decompression bomb protection:** `misa77::decompress(src, max_bytes)` and `Decompressor::with_max_output_size(Some(limit))` reject oversized headers for enabled formats with `DecompressionError::OutputLimitExceeded` before allocating scratch or touching the output buffer.
 - **Exact malformed-input refusal:** Truncated streams, trailing garbage, reserved header bits, invalid match lengths/distances, bad Huffman tables, invalid flag bitmaps/padding, and out-of-range SUB/DELTA references return typed `#[non_exhaustive]` errors without panicking.
 - **Cooperative cancellation:** Every `Compressor` and `Decompressor` method accepts an [`enough::Stop`](https://crates.io/crates/enough) token (pass `Unstoppable` for zero-cost no-op checks).
 
@@ -113,13 +113,14 @@ Select a mode with `Compressor::with_mode(CompressionMode::...)` or by upstream 
 | Feature | Default | Effect |
 |---------|:-------:|--------|
 | `std` | yes | Standard library integration (implies `alloc`) |
-| `alloc` | yes | Entropy decode scratch (`bytemuck`), `decompress`, and `decompress_to_vec` |
+| `alloc` | yes | `decompress` and `decompress_to_vec` |
+| `decode-entropy` | yes | Decode Entropy streams (implies `alloc`) |
 | `compress` | yes | `Compressor`, `CompressionMode`, and `compress` (implies `alloc`) |
 | `simd` | yes | AVX2, NEON, and Wasm `simd128` kernels via `archmage`/`magetypes` |
 | `avx512` | yes | Runtime-dispatched safe AVX-512 (x86-64-v4) kernels (implies `simd`) |
 | `heavy-batched` | no | Eight-token Heavy decode loop shared by both codebooks |
 | `heavy-windowed` | no | Specialized Heavy fixed-window loops (implies `heavy-batched`) |
-| `__unchecked` | no | Experimental x86-64 bounds-check-elided Entropy paths (implies `alloc`, `simd`) |
+| `__unchecked` | no | Experimental x86-64 bounds-check-elided Entropy paths (implies `decode-entropy`, `simd`) |
 | `__asm` | no | Experimental x86-64 naked-asm 12-lane Huffman kernel (implies `__unchecked`) |
 | `__asm-commands` | no | Experimental x86-64 naked-asm Entropy command-replay kernels (implies `__asm`) |
 | `forbid-unsafe` | no | Overrides `__unchecked`/`__asm`/`__asm-commands` and restores `#![forbid(unsafe_code)]` |
@@ -134,18 +135,26 @@ decode path used by that release.
 The experimental 0.1 feature names `unchecked`, `asm`, and `asm-commands`
 now have the `__` prefix. For example, use `__asm-commands` in Cargo feature lists.
 
-With Cargo's default features off, enable only the capabilities you need.
+### Choosing a decoder
 
-```toml
-# Zero-alloc no_std Light + Heavy decoder (only `enough`, zero proc-macros):
-misa77 = { version = "0.2.0", default-features = false }
+Default builds decode all three formats. **Upgrading from 0.2 with defaults
+disabled?** Add `decode-entropy` if you read Entropy streams. Previously,
+`alloc`, `std` or `compress` would pull in that decoder. Without it,
+`parse_header` still identifies Entropy and decoding returns
+`UnsupportedFormat(StreamFormat::Entropy)` before allocating output.
 
-# no_std + alloc all-formats scalar decoder (zero proc-macros):
-misa77 = { version = "0.2.0", default-features = false, features = ["alloc"] }
+With `default-features = false`, choose the Cargo features you need.
 
-# Decode and encode with SIMD. Set +simd128 when targeting Wasm.
-misa77 = { version = "0.2.0", default-features = false, features = ["alloc", "compress", "simd"] }
-```
+| Use case | Features |
+|---|---|
+| Light and Heavy in `no_std`, caller-provided buffer | `[]` |
+| Light and Heavy with runtime SIMD detection on x86-64 | `["std", "simd"]` |
+| All formats in `no_std` with an allocator | `["decode-entropy"]` |
+| All encoders and decoders with runtime SIMD detection | `["std", "simd", "compress", "decode-entropy"]` |
+
+`compress` enables every encoder. The default compression mode produces
+Entropy streams, so include `decode-entropy` to read them back or select
+a Light or Heavy mode. For Wasm SIMD, enable `simd` and target `+simd128`.
 
 ### Production Supply Chain
 

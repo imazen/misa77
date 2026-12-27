@@ -10,6 +10,10 @@ test-all-tiers:
     cargo test --no-default-features
     cargo test --no-default-features --features simd
     cargo test --no-default-features --features alloc
+    cargo test --no-default-features --features std,simd,forbid-unsafe
+    cargo test --no-default-features --features decode-entropy
+    cargo test --no-default-features --features decode-entropy,compress,simd
+    cargo test --no-default-features --features std,decode-entropy,compress,simd
     cargo test --no-default-features --features alloc,compress
     cargo test --no-default-features --features alloc,compress,simd
     cargo test --no-default-features --features std,compress,simd
@@ -26,6 +30,7 @@ check-features:
     cargo check --no-default-features
     cargo check --no-default-features --features alloc
     cargo check --no-default-features --features std
+    cargo check --no-default-features --features decode-entropy
     cargo check --no-default-features --features compress
     cargo check --no-default-features --features alloc,simd
     cargo check --no-default-features --features std,compress,simd
@@ -40,6 +45,7 @@ check-wasm:
     cargo check --target wasm32-unknown-unknown --no-default-features
     cargo check --target wasm32-unknown-unknown --no-default-features --features heavy-windowed
     cargo check --target wasm32-unknown-unknown --no-default-features --features alloc
+    cargo check --target wasm32-unknown-unknown --no-default-features --features decode-entropy,compress,simd
     cargo check --target wasm32-unknown-unknown --no-default-features --features alloc,compress
     cargo check --target wasm32-unknown-unknown --no-default-features --features alloc,compress,simd
     cargo check --target wasm32-unknown-unknown --no-default-features --features std,compress,simd
@@ -50,6 +56,8 @@ clippy:
     cargo clippy --all-targets -- -D warnings
     cargo clippy --all-targets --no-default-features -- -D warnings
     cargo clippy --all-targets --no-default-features --features alloc -- -D warnings
+    cargo clippy --all-targets --no-default-features --features std,compress,simd -- -D warnings
+    cargo clippy --all-targets --no-default-features --features decode-entropy -- -D warnings
     cargo clippy --all-targets --features heavy-windowed -- -D warnings
     cargo clippy --all-targets --features __asm-commands -- -D warnings
     cargo clippy --all-targets --features __asm-commands,forbid-unsafe -- -D warnings

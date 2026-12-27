@@ -29,23 +29,30 @@ pub(crate) const HEAVY_MIN_BLOCK_OUTPUT: usize = 1 << 16;
 /// Entropy stream format constants (`header tag 0x02`).
 pub(crate) const ENTROPY_TAG: u64 = 2;
 pub(crate) const BLOCK: usize = 1 << 18;
-#[cfg(feature = "alloc")]
+#[cfg(any(feature = "compress", feature = "decode-entropy"))]
 pub(crate) const PREFIX: usize = 32;
-#[cfg(feature = "alloc")]
+#[cfg(any(feature = "compress", feature = "decode-entropy"))]
 pub(crate) const SUFFIX: usize = 48;
-#[cfg(feature = "alloc")]
+#[cfg(any(feature = "compress", feature = "decode-entropy"))]
 pub(crate) const SMALL: usize = 128;
-#[cfg(feature = "alloc")]
+#[cfg(any(feature = "compress", feature = "decode-entropy"))]
 pub(crate) const CELL: usize = 1 << 12;
-#[cfg(feature = "alloc")]
+#[cfg(any(feature = "compress", feature = "decode-entropy"))]
 pub(crate) const STREAMS: usize = 10;
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 pub(crate) const MIN_NEW_MATCH: usize = 3;
+
+#[cfg(any(feature = "compress", feature = "decode-entropy"))]
+pub(crate) mod huffman {
+    pub(crate) const MAX_BITS: usize = 11;
+    pub(crate) const LANES: usize = 12;
+    pub(crate) const SIZE_BYTES: usize = 2 * (LANES - 1);
+}
 
 /// Upper bound in bytes on the retained internal scratch memory used by
 /// [`Decompressor`](crate::Decompressor) for Entropy stream decoding
 /// (excluding the optional `__unchecked`-only padded literal buffer).
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 pub(crate) const WORKING_BYTES: usize = 4 * BLOCK + 4096;
 
 /// Stream format identified by the high byte of a misa77 8-byte header.

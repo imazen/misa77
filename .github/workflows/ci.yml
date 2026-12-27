@@ -51,12 +51,16 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Test no_std zero-alloc (Light + Heavy)
         run: cargo test --no-default-features
-      - name: Test no_std + alloc (scalar, all formats)
-        run: cargo test --no-default-features --features alloc
-      - name: Test no_std + alloc + compress + simd
-        run: cargo test --no-default-features --features alloc,compress,simd
-      - name: Test std + compress + simd (AVX2, no avx512)
-        run: cargo test --no-default-features --features std,compress,simd
+      - name: Test allocation helpers and SIMD dispatch without Entropy decoding
+        run: |
+          cargo test --no-default-features --features alloc
+          cargo test --no-default-features --features std,simd,forbid-unsafe
+          cargo test --no-default-features --features std,compress,simd
+      - name: Test all decoders with and without std
+        run: |
+          cargo test --no-default-features --features decode-entropy
+          cargo test --no-default-features --features decode-entropy,compress,simd
+          cargo test --no-default-features --features std,decode-entropy,compress,simd
       - name: Test Heavy decode tiers
         run: |
           cargo test --features heavy-batched
@@ -68,14 +72,15 @@ jobs:
           cargo test --features __asm-commands,forbid-unsafe
       - name: Check bare-metal x86-64 without SSE2
         run: |
-          cargo check --lib --target x86_64-unknown-none --no-default-features --features alloc,simd,forbid-unsafe
-          cargo check --lib --target x86_64-unknown-none --no-default-features --features alloc,simd,forbid-unsafe,compress
+          cargo check --lib --target x86_64-unknown-none --no-default-features --features decode-entropy,simd,forbid-unsafe
+          cargo check --lib --target x86_64-unknown-none --no-default-features --features decode-entropy,simd,forbid-unsafe,compress
       - name: Check wasm32-unknown-unknown (no_std, alloc, simd128)
         run: |
           cargo check --target wasm32-unknown-unknown --no-default-features
           cargo check --target wasm32-unknown-unknown --no-default-features --features heavy-windowed
-          cargo check --target wasm32-unknown-unknown --no-default-features --features alloc,compress,simd
-          RUSTFLAGS="-C target-feature=+simd128" cargo check --target wasm32-unknown-unknown --no-default-features --features alloc,compress,simd
+          cargo check --target wasm32-unknown-unknown --no-default-features --features decode-entropy,compress,simd
+          RUSTFLAGS="-C target-feature=+simd128" cargo check --target wasm32-unknown-unknown --no-default-features --features std,simd
+          RUSTFLAGS="-C target-feature=+simd128" cargo check --target wasm32-unknown-unknown --no-default-features --features decode-entropy,compress,simd
           cargo check --target wasm32-unknown-unknown --features __asm-commands,forbid-unsafe
 
   test-i686:

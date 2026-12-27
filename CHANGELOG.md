@@ -8,7 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### QUEUED BREAKING CHANGES
 
-*(None.)*
+- With default features disabled, add `decode-entropy` to read Entropy
+  streams. Enabling `alloc`, `std` or `compress` alone now leaves out that
+  decoder. Light and Heavy can use `std` and `simd` for runtime CPU detection
+  on x86-64. Default builds still decode all three formats.
 
 ## [0.2.0] - 2026-12-18
 

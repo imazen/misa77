@@ -9,12 +9,12 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+use super::huffman;
 use crate::codebook;
 use crate::encode::OutputWriter;
 use crate::encode::simd_ops::log2_f64;
 use crate::error::CompressionError;
 use crate::header::{PREFIX, STREAMS};
-use crate::huffman;
 
 pub(crate) const MIN_DIS: usize = PREFIX; // 32
 pub(crate) const INITIAL_DIS: u32 = PREFIX as u32;

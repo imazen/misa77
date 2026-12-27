@@ -16,7 +16,7 @@
 //!   stream with repeat offsets and 1/2/3-byte distances; zero-alloc decoding
 //!   (even without `alloc`), plus fast greedy `Heavy` and `HeavyOptimal` (L6).
 //! - **Entropy** (`0x02`, upstream levels 11–13) — LZ + 12-lane Huffman +
-//!   optional SUB/DELTA transforms; bounded ~1 MiB scratch decoder (`alloc`),
+//!   optional SUB/DELTA transforms; bounded ~1 MiB scratch decoder (`decode-entropy`),
 //!   plus all three levels (`EntropyFast` L11, `EntropyBalanced` L12,
 //!   `EntropyOptimal` L13).
 //!
@@ -64,7 +64,7 @@
 //!
 //! let data = b"Hello, misa77! Hello, misa77! Hello, misa77!";
 //!
-//! let mut compressor = Compressor::new().with_mode(CompressionMode::EntropyBalanced);
+//! let mut compressor = Compressor::new().with_mode(CompressionMode::HeavyOptimal);
 //! let mut compressed = vec![0u8; compressor.bound(data.len())];
 //! let csize = compressor.compress(data, &mut compressed, Unstoppable).unwrap();
 //!
@@ -83,13 +83,14 @@
 //! | Feature | Default | Effect |
 //! |---------|---------|--------|
 //! | `std` | yes | Standard library integration (implies `alloc`) |
-//! | `alloc` | yes (via `std`) | Entropy decoding scratch and heap support |
+//! | `alloc` | yes (via `std`) | Allocating decode helpers |
+//! | `decode-entropy` | yes | Entropy decoder and its scratch space (implies `alloc`) |
 //! | `compress` | yes | [`Compressor` type][compressor-link] and [`CompressionMode` enum][mode-link] (implies `alloc`) |
 //! | `simd` | yes | SIMD kernels for AVX2, NEON, and Wasm with `simd128` |
 //! | `avx512` | yes | Runtime-dispatched AVX-512 (x86-64-v4) encoder & decoder kernels (implies `simd`) |
 //! | `heavy-batched` | no | Eight-token Heavy decode loop shared by both codebooks |
 //! | `heavy-windowed` | no | Specialized Heavy fixed-window loops (implies `heavy-batched`) |
-//! | `__unchecked` | no | Experimental x86_64 bounds-check-elided Entropy paths (implies `alloc`, `simd`) |
+//! | `__unchecked` | no | Experimental x86_64 bounds-check-elided Entropy paths (implies `decode-entropy`, `simd`) |
 //! | `__asm` | no | Experimental x86_64 naked-asm 12-lane Huffman kernel (implies `__unchecked`) |
 //! | `__asm-commands` | no | Experimental x86_64 naked-asm Entropy command-replay kernels (implies `__asm`) |
 //! | `forbid-unsafe` | no | Overrides `__unchecked`/`__asm`/`__asm-commands` and restores `#![forbid(unsafe_code)]` |
@@ -99,7 +100,9 @@
 //!
 //! With `--no-default-features`, [`Decompressor`] decodes **Light** and
 //! **Heavy** with zero heap allocation or proc-macro dependencies. Add
-//! `alloc` for `no_std + alloc` decoding of all three formats.
+//! `decode-entropy` for all three formats in `no_std`. For Light and Heavy with
+//! x86-64 runtime dispatch, enable `std` and `simd`. The `compress` feature
+//! includes all encoders independently of decoder selection.
 
 #![cfg_attr(
     feature = "compress",
@@ -126,7 +129,7 @@
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
-#[cfg(feature = "alloc")]
+#[cfg(any(feature = "compress", feature = "decode-entropy"))]
 mod codebook;
 #[cfg(feature = "compress")]
 pub mod compress;
@@ -136,9 +139,9 @@ mod encode;
 pub mod error;
 pub mod header;
 mod heavy;
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 mod huffman;
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 mod kernels;
 mod light;
 
@@ -177,9 +180,10 @@ pub fn compress(
         .compress_to_vec(input, Unstoppable)
 }
 
-/// One-shot decompression of any misa77 stream (Light, Heavy, or Entropy) into
+/// One-shot decompression of an enabled stream format into
 /// a newly allocated [`alloc::vec::Vec<u8>`], enforcing `max_output_size`
-/// before allocating.
+/// before allocating. A disabled decoder returns
+/// [`DecompressionError::UnsupportedFormat`] before allocation.
 ///
 /// Rejects streams whose header declares more than `max_output_size` bytes with
 /// [`DecompressionError::OutputLimitExceeded`] before allocating output or

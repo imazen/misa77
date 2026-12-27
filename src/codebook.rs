@@ -52,6 +52,7 @@ pub(crate) const COMMAND_PACK: [u8; 512] = command_pack();
 // total in the high): one load instead of two on the load-port-bound fast
 // loop, with the byte extraction executing on otherwise idle ALU ports.
 #[cfg(all(
+    feature = "decode-entropy",
     any(
         all(target_arch = "x86_64", target_feature = "sse2"),
         target_arch = "aarch64",

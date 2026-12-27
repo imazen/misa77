@@ -13,7 +13,7 @@ use misa77::{
 use misa77::{CompressionError, CompressionMode, Compressor};
 
 const BLOCK: usize = 1 << 18;
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 const PREFIX: usize = 32;
 const SUFFIX: usize = 48;
 
@@ -170,6 +170,71 @@ fn synthetic_1024() -> Vec<u8> {
         .collect()
 }
 
+#[cfg(feature = "decode-entropy")]
+fn synthetic_entropy_8765() -> Vec<u8> {
+    (0..8765).map(|i| (i % 97 + i / 97 % 7) as u8).collect()
+}
+
+#[cfg(any(not(feature = "decode-entropy"), feature = "compress"))]
+const UNSUPPORTED_ENTROPY: DecompressionError =
+    DecompressionError::UnsupportedFormat(StreamFormat::Entropy);
+
+#[cfg(any(not(feature = "decode-entropy"), feature = "compress"))]
+fn assert_entropy_rejected_unchanged(
+    decompressor: &mut Decompressor,
+    input: &[u8],
+    out: &mut [u8],
+    stop: impl Stop,
+    context: &str,
+) {
+    let sentinel = 0xa5_u8;
+    out.fill(sentinel);
+    assert_eq!(
+        decompressor.decompress(input, out, stop),
+        Err(UNSUPPORTED_ENTROPY),
+        "{context}"
+    );
+    assert!(
+        out.iter().all(|&b| b == sentinel),
+        "{context}: output buffer was modified on UnsupportedFormat"
+    );
+}
+
+fn assert_pinned_decode(
+    decompressor: &mut Decompressor,
+    packet: &[u8],
+    expected: &[u8],
+    context: &str,
+) {
+    let mut out = vec![0xa5_u8; expected.len() + 32];
+    let outcome = decompressor
+        .decompress(packet, &mut out, Unstoppable)
+        .unwrap_or_else(|e| panic!("{context}: {e:?}"));
+    assert_eq!(outcome.input_consumed, packet.len(), "{context}");
+    assert_eq!(outcome.output_written, expected.len(), "{context}");
+    assert_eq!(&out[..expected.len()], expected, "{context}");
+    assert!(
+        out[expected.len()..].iter().all(|&b| b == 0xa5),
+        "{context}"
+    );
+    #[cfg(feature = "alloc")]
+    {
+        assert_eq!(
+            decompressor
+                .decompress_to_vec(packet, Unstoppable)
+                .unwrap_or_else(|e| panic!("{context} decompress_to_vec: {e:?}")),
+            expected,
+            "{context} decompress_to_vec"
+        );
+        assert_eq!(
+            misa77::decompress(packet, expected.len())
+                .unwrap_or_else(|e| panic!("{context} oneshot: {e:?}")),
+            expected,
+            "{context} oneshot"
+        );
+    }
+}
+
 #[test]
 fn header_parsing_distinguishes_all_formats_and_bounds() {
     for (tag, fmt) in [
@@ -211,16 +276,51 @@ fn header_parsing_distinguishes_all_formats_and_bounds() {
     }
 }
 
-#[cfg(not(feature = "alloc"))]
+#[cfg(not(feature = "decode-entropy"))]
 #[test]
-fn without_alloc_entropy_returns_unsupported_while_light_and_heavy_decode() {
+fn disabled_entropy_rejected_before_output_allocation_or_writes() {
     assert_eq!(Decompressor::working_memory_bound(), 0);
     let mut decompressor = Decompressor::new();
     let mut out = vec![0u8; 10_000];
-    assert_eq!(
-        decompressor.decompress(UPSTREAM_L13_DELTA_PACKET, &mut out, Unstoppable),
-        Err(DecompressionError::UnsupportedFormat(StreamFormat::Entropy))
+    assert_entropy_rejected_unchanged(
+        &mut decompressor,
+        UPSTREAM_L13_DELTA_PACKET,
+        &mut out,
+        Unstoppable,
+        "disabled entropy decompress",
     );
+    // Format gating runs before output sizing, configured limits, or Stop.
+    assert_eq!(
+        Decompressor::new()
+            .with_max_output_size(Some(0))
+            .decompress(
+                UPSTREAM_L13_DELTA_PACKET,
+                &mut [],
+                StopAfter::new(0, StopReason::Cancelled),
+            ),
+        Err(UNSUPPORTED_ENTROPY)
+    );
+    // Header validation still runs before format gating.
+    let invalid = ((0x02u64 << 56) | (MAX_SRC_SIZE + 1)).to_le_bytes();
+    assert_eq!(
+        decompressor.decompress(&invalid, &mut out, Unstoppable),
+        Err(DecompressionError::InvalidHeader)
+    );
+    #[cfg(feature = "alloc")]
+    {
+        assert_eq!(
+            decompressor.decompress_to_vec(UPSTREAM_L13_DELTA_PACKET, Unstoppable),
+            Err(UNSUPPORTED_ENTROPY)
+        );
+        // Even an oversized Entropy header must fail before sizing the Vec,
+        // both with no max_output_size set and with an explicit limit.
+        let huge = ((0x02u64 << 56) | MAX_SRC_SIZE).to_le_bytes();
+        assert_eq!(
+            decompressor.decompress_to_vec(&huge, Unstoppable),
+            Err(UNSUPPORTED_ENTROPY)
+        );
+        assert_eq!(misa77::decompress(&huge, 0), Err(UNSUPPORTED_ENTROPY));
+    }
 }
 
 #[test]
@@ -236,14 +336,8 @@ fn upstream_light_and_heavy_packets_exact_and_refusals() {
         assert_eq!(hdr.format(), expected_fmt, "{label}");
         assert_eq!(hdr.decompressed_size() as usize, expected.len(), "{label}");
 
-        let mut out = vec![0xa5_u8; expected.len() + 32];
-        let outcome = decompressor
-            .decompress(packet, &mut out, Unstoppable)
-            .unwrap_or_else(|e| panic!("{label}: {e:?}"));
-        assert_eq!(outcome.input_consumed, packet.len(), "{label}");
-        assert_eq!(outcome.output_written, expected.len(), "{label}");
-        assert_eq!(&out[..expected.len()], &expected[..], "{label}");
-        assert!(out[expected.len()..].iter().all(|&b| b == 0xa5), "{label}");
+        assert_pinned_decode(&mut decompressor, packet, &expected, label);
+        let mut out = vec![0u8; expected.len() + 32];
 
         // Truncated at every single byte boundary.
         for end in 0..packet.len() {
@@ -277,6 +371,12 @@ fn upstream_light_and_heavy_packets_exact_and_refusals() {
         let mut limited = Decompressor::new().with_max_output_size(Some(expected.len() - 1));
         assert_eq!(
             limited.decompress(packet, &mut out, Unstoppable),
+            Err(DecompressionError::OutputLimitExceeded),
+            "{label}"
+        );
+        #[cfg(feature = "alloc")]
+        assert_eq!(
+            misa77::decompress(packet, expected.len() - 1),
             Err(DecompressionError::OutputLimitExceeded),
             "{label}"
         );
@@ -386,23 +486,23 @@ fn light_and_heavy_crafted_malformed_inputs_never_panic() {
     }
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 #[test]
 fn upstream_level13_delta_packet_exact_and_refusals() {
-    let expected: Vec<u8> = (0..8765).map(|i| (i % 97 + i / 97 % 7) as u8).collect();
+    assert!(Decompressor::working_memory_bound() > 0);
+    let expected = synthetic_entropy_8765();
     let hdr = parse_header(UPSTREAM_L13_DELTA_PACKET).unwrap();
     assert_eq!(hdr.format(), StreamFormat::Entropy);
     assert_eq!(hdr.decompressed_size() as usize, expected.len());
 
     let mut decompressor = Decompressor::new();
-    let mut out = vec![0xa5_u8; expected.len() + 32];
-    let outcome = decompressor
-        .decompress(UPSTREAM_L13_DELTA_PACKET, &mut out, Unstoppable)
-        .unwrap();
-    assert_eq!(outcome.input_consumed, UPSTREAM_L13_DELTA_PACKET.len());
-    assert_eq!(outcome.output_written, expected.len());
-    assert_eq!(&out[..expected.len()], &expected[..]);
-    assert!(out[expected.len()..].iter().all(|&b| b == 0xa5));
+    assert_pinned_decode(
+        &mut decompressor,
+        UPSTREAM_L13_DELTA_PACKET,
+        &expected,
+        "entropy_l13",
+    );
+    let mut out = vec![0u8; expected.len() + 32];
 
     // Truncated at every single byte boundary.
     for end in 0..UPSTREAM_L13_DELTA_PACKET.len() {
@@ -472,7 +572,7 @@ fn upstream_level13_delta_packet_exact_and_refusals() {
     );
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 #[test]
 fn mixed_offset_planes_1_2_3_byte_and_flag_refusals() {
     let len = BLOCK + 9 + SUFFIX;
@@ -528,7 +628,7 @@ fn mixed_offset_planes_1_2_3_byte_and_flag_refusals() {
     }
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 #[test]
 fn crafted_malformed_entropy_headers_and_random_garbage_never_panic() {
     let mut decompressor = Decompressor::new();
@@ -612,6 +712,38 @@ fn crafted_malformed_entropy_headers_and_random_garbage_never_panic() {
             let _ = decompressor.decompress(&mutated, &mut buf, Unstoppable);
         }
     }
+}
+
+#[cfg(feature = "compress")]
+fn entropy_disabled(mode: CompressionMode) -> bool {
+    !cfg!(feature = "decode-entropy") && mode.format() == StreamFormat::Entropy
+}
+
+#[cfg(feature = "compress")]
+fn assert_decompress_for_mode(
+    decompressor: &mut Decompressor,
+    mode: CompressionMode,
+    compressed: &[u8],
+    expected: &[u8],
+    extra_tail: usize,
+    context: &str,
+) -> bool {
+    let mut out = vec![0x5c_u8; expected.len() + extra_tail];
+    if entropy_disabled(mode) {
+        assert_entropy_rejected_unchanged(decompressor, compressed, &mut out, Unstoppable, context);
+        return false;
+    }
+    let outcome = decompressor
+        .decompress(compressed, &mut out, Unstoppable)
+        .unwrap_or_else(|e| panic!("{context}: {e:?}"));
+    assert_eq!(outcome.input_consumed, compressed.len(), "{context}");
+    assert_eq!(outcome.output_written, expected.len(), "{context}");
+    assert_eq!(&out[..expected.len()], expected, "{context}");
+    assert!(
+        out[expected.len()..].iter().all(|&b| b == 0x5c),
+        "{context}"
+    );
+    true
 }
 
 #[cfg(feature = "compress")]
@@ -757,14 +889,14 @@ fn all_ten_modes_and_level_mapping_roundtrip_boundaries_small_incompressible_and
             }
 
             // Decompress exact.
-            let mut out = vec![0x5c_u8; len + 16];
-            let outcome = decompressor
-                .decompress(&compressed[..csize], &mut out, Unstoppable)
-                .unwrap_or_else(|e| panic!("mode={mode:?} len={len}: {e:?}"));
-            assert_eq!(outcome.input_consumed, csize, "mode={mode:?} len={len}");
-            assert_eq!(outcome.output_written, len, "mode={mode:?} len={len}");
-            assert_eq!(&out[..len], &input[..], "mode={mode:?} len={len}");
-            assert!(out[len..].iter().all(|&b| b == 0x5c));
+            assert_decompress_for_mode(
+                &mut decompressor,
+                mode,
+                &compressed[..csize],
+                &input,
+                16,
+                &format!("mode={mode:?} len={len}"),
+            );
         }
     }
 }
@@ -918,12 +1050,14 @@ fn entropy_encoders_exercise_plain_sub_delta_and_stored_block_modes() {
                 other => panic!("{mode:?} {label}: unexpected block mode {other}"),
             }
 
-            let mut decoded = vec![0u8; data.len()];
-            let r = decompressor
-                .decompress(&compressed[..n], &mut decoded, Unstoppable)
-                .unwrap();
-            assert_eq!(r.output_written, data.len(), "{mode:?} {label}");
-            assert_eq!(&decoded, data, "{mode:?} {label}");
+            assert_decompress_for_mode(
+                &mut decompressor,
+                mode,
+                &compressed[..n],
+                data,
+                0,
+                &format!("{mode:?} {label}"),
+            );
         }
 
         assert!(saw_coded, "{mode:?}: expected at least one coded block");
@@ -976,6 +1110,16 @@ fn compression_and_decompression_cancellation_honors_stop_all_modes() {
 
         let csize = compressor.compress(&input, &mut cbuf, Unstoppable).unwrap();
         let mut out = vec![0u8; input.len()];
+        if entropy_disabled(mode) {
+            assert_entropy_rejected_unchanged(
+                &mut decompressor,
+                &cbuf[..csize],
+                &mut out,
+                StopAfter::new(0, StopReason::Cancelled),
+                &format!("decompress disabled entropy mode={mode:?}"),
+            );
+            continue;
+        }
         let dec_immediate = StopAfter::new(0, StopReason::Cancelled);
         assert_eq!(
             decompressor.decompress(&cbuf[..csize], &mut out, dec_immediate),
@@ -1020,13 +1164,17 @@ fn small_mode_roundtrip_and_truncation_all_formats() {
                 .unwrap();
             assert_eq!(n, 8 + len, "mode={mode:?} len={len}");
 
+            if !assert_decompress_for_mode(
+                &mut decompressor,
+                mode,
+                &compressed[..n],
+                &input,
+                0,
+                &format!("mode={mode:?} len={len}"),
+            ) {
+                continue;
+            }
             let mut out = vec![0u8; len];
-            let r = decompressor
-                .decompress(&compressed[..n], &mut out, Unstoppable)
-                .unwrap();
-            assert_eq!(r.input_consumed, n);
-            assert_eq!(r.output_written, len);
-            assert_eq!(out, input);
 
             let mut trailing = compressed[..n].to_vec();
             trailing.push(0);
@@ -1126,6 +1274,19 @@ fn oneshot_helpers_to_vec_and_send_sync() {
         CompressionMode::EntropyBalanced,
     ] {
         let compressed = misa77::compress(&input, mode).unwrap();
+        if entropy_disabled(mode) {
+            assert_eq!(
+                misa77::decompress(&compressed, input.len()),
+                Err(UNSUPPORTED_ENTROPY),
+                "mode={mode:?}"
+            );
+            assert_eq!(
+                misa77::decompress(&compressed, input.len() - 1),
+                Err(UNSUPPORTED_ENTROPY),
+                "mode={mode:?}"
+            );
+            continue;
+        }
         let restored = misa77::decompress(&compressed, input.len()).unwrap();
         assert_eq!(restored, input, "mode={mode:?}");
 
@@ -1137,11 +1298,79 @@ fn oneshot_helpers_to_vec_and_send_sync() {
         );
     }
 
-    // Crafted 100 TiB header must fail with OutputLimitExceeded without allocating.
-    let huge_header = ((0x02u64 << 56) | 100_000_000_000_000u64).to_le_bytes();
-    assert_eq!(
-        misa77::decompress(&huge_header, 1024),
-        Err(DecompressionError::OutputLimitExceeded)
+    // Crafted 100 TiB headers must fail without allocating.
+    for tag in [0x00_u64, 0x01, 0x05, 0x02] {
+        let huge = ((tag << 56) | 100_000_000_000_000u64).to_le_bytes();
+        let err = if tag == 0x02 && !cfg!(feature = "decode-entropy") {
+            UNSUPPORTED_ENTROPY
+        } else {
+            DecompressionError::OutputLimitExceeded
+        };
+        assert_eq!(misa77::decompress(&huge, 1024), Err(err), "tag={tag:#x}");
+    }
+}
+
+#[cfg(all(feature = "simd", feature = "std"))]
+#[test]
+fn simd_decoder_dispatch_and_forced_scalar_pinned_fixtures() {
+    use archmage::{NeonToken, SimdToken, Wasm128Token, X64V3Token};
+
+    let expected = synthetic_1024();
+    #[cfg(feature = "decode-entropy")]
+    let expected_entropy = synthetic_entropy_8765();
+    let mut saw_default = false;
+    let mut saw_scalar = false;
+
+    let report = archmage::testing::for_each_token_permutation(
+        archmage::testing::CompileTimePolicy::Warn,
+        |perm| {
+            saw_default |= perm.disabled.is_empty();
+            saw_scalar |= X64V3Token::summon().is_none()
+                && NeonToken::summon().is_none()
+                && Wasm128Token::summon().is_none();
+
+            let mut decompressor = Decompressor::new();
+            for packet in [UPSTREAM_L3_LIGHT_PACKET, UPSTREAM_L6_HEAVY_PACKET] {
+                assert_pinned_decode(&mut decompressor, packet, &expected, &perm.label);
+            }
+            #[cfg(feature = "decode-entropy")]
+            assert_pinned_decode(
+                &mut decompressor,
+                UPSTREAM_L13_DELTA_PACKET,
+                &expected_entropy,
+                &format!("entropy_l13 ({perm})"),
+            );
+            #[cfg(not(feature = "decode-entropy"))]
+            {
+                let mut out = vec![0u8; 10_000];
+                assert_entropy_rejected_unchanged(
+                    &mut decompressor,
+                    UPSTREAM_L13_DELTA_PACKET,
+                    &mut out,
+                    Unstoppable,
+                    &format!("disabled entropy ({perm})"),
+                );
+                assert_eq!(
+                    decompressor.decompress_to_vec(UPSTREAM_L13_DELTA_PACKET, Unstoppable),
+                    Err(UNSUPPORTED_ENTROPY),
+                    "disabled entropy decompress_to_vec ({perm})"
+                );
+                assert_eq!(
+                    misa77::decompress(UPSTREAM_L13_DELTA_PACKET, 10_000),
+                    Err(UNSUPPORTED_ENTROPY),
+                    "disabled entropy oneshot ({perm})"
+                );
+            }
+        },
+    );
+    assert!(report.permutations_run >= 1);
+    assert!(
+        saw_default,
+        "expected default dispatch tier to run: {report}"
+    );
+    assert!(
+        saw_scalar,
+        "expected forced scalar fallback tier to run: {report}"
     );
 }
 
@@ -1192,10 +1421,14 @@ fn simd_tier_permutation_parity_all_modes_and_decoders() {
     let mut dec = Decompressor::new();
     for &mode in &modes {
         let stream = misa77::compress(&mixed, mode).unwrap();
-        let mut out = vec![0u8; mixed.len()];
-        let outcome = dec.decompress(&stream, &mut out, Unstoppable).unwrap();
-        assert_eq!(outcome.output_written, mixed.len());
-        assert_eq!(out, mixed, "baseline decode failed for {mode:?}");
+        assert_decompress_for_mode(
+            &mut dec,
+            mode,
+            &stream,
+            &mixed,
+            0,
+            &format!("baseline decode for {mode:?}"),
+        );
         baselines.push(stream);
     }
 
@@ -1211,13 +1444,13 @@ fn simd_tier_permutation_parity_all_modes_and_decoders() {
                     "SIMD tier permutation `{perm}` diverged on encode for {mode:?}"
                 );
 
-                let mut out = vec![0u8; mixed.len()];
-                let outcome = dec.decompress(baseline, &mut out, Unstoppable).unwrap();
-                assert_eq!(outcome.input_consumed, baseline.len());
-                assert_eq!(outcome.output_written, mixed.len());
-                assert_eq!(
-                    out, mixed,
-                    "SIMD tier permutation `{perm}` diverged on decode for {mode:?}"
+                assert_decompress_for_mode(
+                    &mut dec,
+                    mode,
+                    baseline,
+                    &mixed,
+                    0,
+                    &format!("SIMD tier permutation `{perm}` decode for {mode:?}"),
                 );
             }
         },

@@ -2,7 +2,7 @@
 //!
 //! Light (`0x00`) and Heavy (`0x01`/`0x05`) decompression requires zero heap
 //! allocation and works even in `no_std` builds without `alloc`. Entropy
-//! (`0x02`) decompression requires the `alloc` feature and retains ~1 MiB of
+//! (`0x02`) decompression requires the `decode-entropy` feature and retains ~1 MiB of
 //! bounded scratch across calls.
 //!
 //! Based on upstream misa77 v0.9.0 (`8d437fe4`),
@@ -14,16 +14,16 @@ use alloc::vec::Vec;
 use enough::Stop;
 
 use crate::error::DecompressionError;
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 use crate::header::{BLOCK, CELL, MIN_NEW_MATCH, PREFIX, SMALL, STREAMS, SUFFIX, WORKING_BYTES};
-use crate::header::{HEAVY_TAG_S, StreamFormat, parse_header};
-#[cfg(feature = "alloc")]
+use crate::header::{HEAVY_TAG_S, StreamFormat, StreamHeader, parse_header};
+#[cfg(feature = "decode-entropy")]
 use crate::{huffman, kernels};
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 const BAD: DecompressionError = DecompressionError::BadData;
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 const _: () = assert!(
     (2 * BLOCK
         + 2 * (BLOCK / MIN_NEW_MATCH).div_ceil(8)
@@ -43,7 +43,7 @@ pub struct DecompressOutcome {
     pub output_written: usize,
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 #[derive(Default)]
 struct Scratch {
     streams: Vec<u8>,
@@ -59,7 +59,7 @@ struct Scratch {
     kernels: Option<kernels::Workspace>,
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 impl Scratch {
     fn huffman_workspace(&mut self) -> Result<&mut huffman::Workspace, DecompressionError> {
         if self.huffman.is_none() {
@@ -78,13 +78,13 @@ impl Scratch {
     }
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 struct ByteReader<'a> {
     data: &'a [u8],
     pos: usize,
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 impl<'a> ByteReader<'a> {
     #[inline]
     fn new(data: &'a [u8]) -> Self {
@@ -127,7 +127,7 @@ impl<'a> ByteReader<'a> {
     }
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 fn valid_flags(flags: &[u8], len: usize, ones: usize) -> bool {
     let padding = (8 - len % 8) % 8;
     if padding != 0 && !flags.last().is_some_and(|&last| last >> (8 - padding) == 0) {
@@ -144,12 +144,23 @@ fn valid_flags(flags: &[u8], len: usize, ones: usize) -> bool {
     total == ones
 }
 
+// Check format support before either entry point sizes or allocates the output.
+#[inline]
+fn supported_header(input: &[u8]) -> Result<StreamHeader, DecompressionError> {
+    let header = parse_header(input)?;
+    #[cfg(not(feature = "decode-entropy"))]
+    if header.format() == StreamFormat::Entropy {
+        return Err(DecompressionError::UnsupportedFormat(StreamFormat::Entropy));
+    }
+    Ok(header)
+}
+
 /// Reusable buffer-to-buffer misa77 stream decompressor.
 ///
 /// Automatically dispatches based on the 8-byte outer header:
 /// - **Light** (`0x00`) — zero heap allocation.
 /// - **Heavy** (`0x01` / `0x05`) — zero heap allocation.
-/// - **Entropy** (`0x02`) — requires the `alloc` feature; retains bounded
+/// - **Entropy** (`0x02`) — requires the `decode-entropy` feature; retains bounded
 ///   internal scratch (~1 MiB worst case) across calls. Small-mode (`<= 128`
 ///   bytes) and stored-only Entropy streams allocate nothing.
 ///
@@ -180,7 +191,7 @@ fn valid_flags(flags: &[u8], len: usize, ones: usize) -> bool {
 #[derive(Default)]
 pub struct Decompressor {
     max_output_size: Option<usize>,
-    #[cfg(feature = "alloc")]
+    #[cfg(feature = "decode-entropy")]
     scratch: Scratch,
 }
 
@@ -188,7 +199,7 @@ impl core::fmt::Debug for Decompressor {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let mut s = f.debug_struct("Decompressor");
         s.field("max_output_size", &self.max_output_size);
-        #[cfg(feature = "alloc")]
+        #[cfg(feature = "decode-entropy")]
         s.field("scratch_capacity", &self.scratch.streams.capacity());
         s.finish()
     }
@@ -220,15 +231,15 @@ impl Decompressor {
     }
 
     /// Returns the upper bound in bytes on retained internal scratch memory
-    /// used by the safe decoder (~1 MiB with `alloc` for Entropy streams;
-    /// `0` without `alloc`, as Light and Heavy streams allocate nothing).
+    /// used by the safe decoder (~1 MiB with `decode-entropy`,
+    /// `0` otherwise, as Light and Heavy streams allocate nothing).
     #[inline]
     pub const fn working_memory_bound() -> usize {
-        #[cfg(feature = "alloc")]
+        #[cfg(feature = "decode-entropy")]
         {
             WORKING_BYTES
         }
-        #[cfg(not(feature = "alloc"))]
+        #[cfg(not(feature = "decode-entropy"))]
         {
             0
         }
@@ -238,7 +249,7 @@ impl Decompressor {
     /// `input` into `output`.
     ///
     /// - Returns [`DecompressionError::UnsupportedFormat`] if `input` is an
-    ///   Entropy stream and this crate was compiled without the `alloc` feature.
+    ///   Entropy stream and this crate was compiled without the `decode-entropy` feature.
     /// - Returns [`DecompressionError::OutputLimitExceeded`] if the header's
     ///   declared size exceeds [`Self::max_output_size`].
     /// - Returns [`DecompressionError::InsufficientSpace`] if `output` is
@@ -253,11 +264,7 @@ impl Decompressor {
         output: &mut [u8],
         stop: impl Stop,
     ) -> Result<DecompressOutcome, DecompressionError> {
-        let header = parse_header(input)?;
-        #[cfg(not(feature = "alloc"))]
-        if header.format() == StreamFormat::Entropy {
-            return Err(DecompressionError::UnsupportedFormat(StreamFormat::Entropy));
-        }
+        let header = supported_header(input)?;
         stop.check()?;
 
         let declared = header.decompressed_size();
@@ -279,11 +286,11 @@ impl Decompressor {
                 crate::heavy::decode(input, dst, header.raw_tag() == HEAVY_TAG_S, &stop)?
             }
             StreamFormat::Entropy => {
-                #[cfg(feature = "alloc")]
+                #[cfg(feature = "decode-entropy")]
                 {
                     decode_entropy(input, dst, &mut self.scratch, &stop)?;
                 }
-                #[cfg(not(feature = "alloc"))]
+                #[cfg(not(feature = "decode-entropy"))]
                 {
                     return Err(DecompressionError::UnsupportedFormat(StreamFormat::Entropy));
                 }
@@ -297,11 +304,10 @@ impl Decompressor {
 
     /// Decompresses a complete misa77 stream into a newly allocated [`Vec<u8>`].
     ///
-    /// Parses the 8-byte header and checks [`Self::max_output_size`] *before*
-    /// fallibly allocating the exact declared output length (returning
-    /// [`DecompressionError::OutputLimitExceeded`] or
-    /// [`DecompressionError::AllocationFailed`] without panicking on
-    /// oversized headers).
+    /// Returns [`DecompressionError::UnsupportedFormat`] for a disabled decoder
+    /// or [`DecompressionError::OutputLimitExceeded`] for a size above
+    /// [`Self::max_output_size`] before allocating. If the declared length
+    /// cannot be allocated, returns [`DecompressionError::AllocationFailed`].
     ///
     /// For untrusted inputs, always configure [`Self::with_max_output_size`].
     /// For zero-allocation steady-state Light/Heavy decoding, prefer
@@ -312,7 +318,7 @@ impl Decompressor {
         input: &[u8],
         stop: impl Stop,
     ) -> Result<Vec<u8>, DecompressionError> {
-        let header = parse_header(input)?;
+        let header = supported_header(input)?;
         stop.check()?;
         let declared = header.decompressed_size();
         if let Some(limit) = self.max_output_size
@@ -332,7 +338,7 @@ impl Decompressor {
 
 // entropy_safe_dimpl.h:301-525. Parse metadata, admit streams, merge offsets,
 // replay commands, then undo DELTA for each cell.
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 #[allow(clippy::too_many_arguments)]
 fn coded_block(
     frame: &[u8],
@@ -611,7 +617,7 @@ fn coded_block(
 
 // entropy_safe_dimpl.h:528-614. Caller has already validated the 8-byte header
 // and sliced `out` to the exact declared decompressed length.
-#[cfg(feature = "alloc")]
+#[cfg(feature = "decode-entropy")]
 fn decode_entropy(
     frame: &[u8],
     out: &mut [u8],

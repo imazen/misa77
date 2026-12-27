@@ -7,6 +7,7 @@ pub(crate) mod block_coder;
 pub(crate) mod entropy;
 pub(crate) mod entropy_optimal;
 pub(crate) mod heavy;
+pub(crate) mod huffman;
 pub(crate) mod light;
 pub(crate) mod sais;
 pub(crate) mod simd_ops;

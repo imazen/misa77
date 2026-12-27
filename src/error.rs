@@ -25,7 +25,7 @@ pub enum DecompressionError {
     InvalidHeader,
     /// The stream header identifies a valid upstream misa77 stream format that
     /// is not enabled in this build (for example, [`StreamFormat::Entropy`]
-    /// when built without the `alloc` feature).
+    /// when built without the `decode-entropy` feature).
     UnsupportedFormat(StreamFormat),
     /// The compressed stream payload is corrupt, truncated, has trailing bytes,
     /// or violates format invariants.
@@ -68,7 +68,7 @@ impl core::fmt::Display for DecompressionError {
             Self::UnsupportedFormat(format) => {
                 write!(
                     f,
-                    "unsupported misa77 stream format ({format}) in this build; enable the `alloc` feature to decode Entropy streams"
+                    "unsupported misa77 stream format ({format}) in this build (enable `decode-entropy` for Entropy streams)"
                 )
             }
             Self::BadData => write!(f, "invalid or corrupt misa77 stream"),
