@@ -37,18 +37,21 @@ exclude = [
 ]
 
 [package.metadata.docs.rs]
-features = ["std", "compress", "simd", "avx512"]
+features = ["std", "decode-entropy", "compress", "simd", "avx512"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["std", "compress", "simd", "avx512"]
+default = ["std", "decode-entropy", "compress", "simd", "avx512"]
 
-## Standard library integration (implies `alloc` and propagates `std` to optional SIMD crates).
+## Standard library integration (implies `alloc` and enables runtime detection with `simd`).
 std = ["alloc", "archmage?/std", "magetypes?/std"]
 
-## Heap allocation support via `alloc`. Enables Entropy decompression and `Compressor`.
+## Allocating decode helpers and shared allocation support.
 ## Without `alloc`, `Decompressor` still decodes Light and Heavy streams with zero heap allocation.
 alloc = ["dep:bytemuck"]
+
+## Decode Entropy streams (levels 11–13). Light and Heavy are always available.
+decode-entropy = ["alloc"]
 
 ## Pure-Rust compression for Light, Heavy, and Entropy formats (`Compressor`, `CompressionMode`). Implies `alloc`.
 compress = ["alloc"]
@@ -68,9 +71,9 @@ heavy-batched = []
 ## Implies `heavy-batched`.
 heavy-windowed = ["heavy-batched"]
 
-## Experimental measurement-only unchecked fast paths on x86_64 (implies `simd`).
+## Experimental measurement-only unchecked Entropy paths on x86_64 (implies `decode-entropy` and `simd`).
 ## Safe Rust (`#![forbid(unsafe_code)]`) is the default.
-__unchecked = ["alloc", "simd"]
+__unchecked = ["decode-entropy", "simd"]
 
 ## Experimental x86_64 naked-asm 12-lane Huffman kernel (implies `__unchecked`).
 ## Ignored on non-x86_64 targets.
@@ -88,6 +91,7 @@ forbid-unsafe = []
 enough = { version = "0.4.5", default-features = false }
 bytemuck = { version = "1.25.2", default-features = false, features = ["extern_crate_alloc"], optional = true }
 archmage = { version = "0.9.33", default-features = false, optional = true }
+# The Entropy kernel uses magetypes through #[attune(..., define(u8x16))].
 magetypes = { version = "0.9.33", default-features = false, optional = true }
 
 [dev-dependencies]

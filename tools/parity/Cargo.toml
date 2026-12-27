@@ -15,7 +15,7 @@ misa77-forbid-unsafe = ["misa77/forbid-unsafe"]
 misa77-asm = ["misa77/__asm-commands"]
 
 [dependencies]
-misa77 = { path = "../..", default-features = false, features = ["std", "compress", "simd", "avx512"] }
+misa77 = { path = "../..", default-features = false, features = ["std", "decode-entropy", "compress", "simd", "avx512"] }
 
 [build-dependencies]
 cc = "1"
