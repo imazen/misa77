@@ -44,7 +44,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = ["std", "decode-entropy", "compress", "simd", "avx512"]
 
 ## Standard library integration (implies `alloc` and enables runtime detection with `simd`).
-std = ["alloc", "archmage?/std", "magetypes?/std"]
+std = ["alloc", "archmage?/std"]
 
 ## Allocating decode helpers and shared allocation support.
 ## Without `alloc`, `Decompressor` still decodes Light and Heavy streams with zero heap allocation.
@@ -56,13 +56,13 @@ decode-entropy = ["alloc"]
 ## Pure-Rust compression for Light, Heavy, and Entropy formats (`Compressor`, `CompressionMode`). Implies `alloc`.
 compress = ["alloc"]
 
-## SIMD kernels via `archmage`/`magetypes`: AVX2, NEON, and Wasm with `simd128`.
+## SIMD kernels via `archmage`: AVX2, NEON, and Wasm with `simd128`.
 ## Disable for scalar-only paths and zero proc-macro dependencies.
-simd = ["dep:archmage", "dep:magetypes"]
+simd = ["dep:archmage"]
 
 ## Runtime-dispatched AVX-512 (x86-64-v4) SIMD kernels for encoders and decoders.
-## Implies `simd` and forwards to `archmage/avx512` and `magetypes/avx512`.
-avx512 = ["simd", "archmage/avx512", "magetypes/avx512"]
+## Implies `simd` and forwards to `archmage/avx512`.
+avx512 = ["simd", "archmage/avx512"]
 
 ## Enable Heavy's eight-token decode loop shared by both codebooks.
 heavy-batched = []
@@ -91,8 +91,6 @@ forbid-unsafe = []
 enough = { version = "0.4.5", default-features = false }
 bytemuck = { version = "1.25.2", default-features = false, features = ["extern_crate_alloc"], optional = true }
 archmage = { version = "0.9.33", default-features = false, optional = true }
-# The Entropy kernel uses magetypes through #[attune(..., define(u8x16))].
-magetypes = { version = "0.9.33", default-features = false, optional = true }
 
 [dev-dependencies]
 archmage = { version = "0.9.33", default-features = false, features = ["testable_dispatch"] }

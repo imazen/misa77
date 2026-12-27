@@ -101,7 +101,7 @@ Select a mode with `Compressor::with_mode(CompressionMode::...)` or by upstream 
 | `alloc` | yes | `decompress` and `decompress_to_vec` |
 | `decode-entropy` | yes | Decode Entropy streams (implies `alloc`) |
 | `compress` | yes | `Compressor`, `CompressionMode`, and `compress` (implies `alloc`) |
-| `simd` | yes | AVX2, NEON, and Wasm `simd128` kernels via `archmage`/`magetypes` |
+| `simd` | yes | AVX2, NEON, and Wasm `simd128` kernels via `archmage` |
 | `avx512` | yes | Runtime-dispatched safe AVX-512 (x86-64-v4) kernels (implies `simd`) |
 | `heavy-batched` | no | Eight-token Heavy decode loop shared by both codebooks |
 | `heavy-windowed` | no | Specialized Heavy fixed-window loops (implies `heavy-batched`) |
@@ -145,7 +145,7 @@ a Light or Heavy mode. For Wasm SIMD, enable `simd` and target `+simd128`.
 
 - **Always (`--no-default-features`):** [`enough`](https://crates.io/crates/enough) (`0.4`, Imazen zero-dep cooperative cancellation trait; `#![forbid(unsafe_code)]`).
 - **Optional (`alloc`, default on):** [`bytemuck`](https://crates.io/crates/bytemuck) (`1.25`, widely audited zero-dependency fallible allocation helpers via `extern_crate_alloc`).
-- **Optional (`simd` / `avx512`, default on):** [`archmage`](https://crates.io/crates/archmage) and [`magetypes`](https://crates.io/crates/magetypes) (`0.9`, Imazen token-gated runtime SIMD dispatch; never exposed in `misa77`'s public API).
+- **Optional (`simd` / `avx512`, default on):** [`archmage`](https://crates.io/crates/archmage) (`0.9`, Imazen token-gated runtime SIMD dispatch; never exposed in `misa77`'s public API).
 - Zero C/C++ dependencies, zero build scripts, and zero third-party compression crates in `[dependencies]`.
 
 ## Minimum supported Rust version
