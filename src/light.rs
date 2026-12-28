@@ -557,7 +557,7 @@ fn decode_impl<const USE_V3_STEP: bool>(
     dst: &mut [u8],
     suffix_start: usize,
     token_output_end: usize,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     let mut cursor = Cursor {
         control: EXT_HEADER_SIZE,
@@ -676,7 +676,7 @@ fn decode_v3_t(
     dst: &mut [u8],
     suffix_start: usize,
     token_output_end: usize,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     decode_impl::<true>(Some(token), src, dst, suffix_start, token_output_end, stop)
 }
@@ -688,7 +688,7 @@ fn decode_scalar_t(
     dst: &mut [u8],
     suffix_start: usize,
     token_output_end: usize,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     decode_impl::<false>(
         #[cfg(feature = "simd")]
@@ -706,7 +706,7 @@ fn decode_scalar_t(
 pub(crate) fn decode(
     src: &[u8],
     dst: &mut [u8],
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     if dst.len() <= LIGHT_SMALL_LIM {
         let payload = src.get(HEADER_SIZE..).ok_or(BAD)?;

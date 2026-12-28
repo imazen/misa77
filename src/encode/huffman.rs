@@ -40,6 +40,7 @@ fn codes(lengths: &[u8; 256], mut emit: impl FnMut(usize, usize, u16)) -> Result
 /// Builds optimal length-limited canonical Huffman code lengths (`<= MAX_BITS = 11`)
 /// using package-merge over a 256-symbol alphabet. Absent symbols get length 0;
 /// a singleton symbol gets length 1. Returns total code bits.
+#[inline(never)]
 pub(crate) fn code_lengths(cnt: &[u32; 256], len: &mut [u8; 256]) -> u64 {
     let mut key = [0u64; 256];
     let mut m = 0usize;
@@ -133,22 +134,28 @@ pub(crate) fn table_size(lengths: &[u8; 256]) -> usize {
 
 /// Exact encoded byte size of `encode_with_lengths(input, lengths)`, or `None`
 /// if `input` is empty or any of the 12 interleaved lanes would overflow `u16`.
+#[inline(never)]
 pub(crate) fn coded_size(input: &[u8], lengths: &[u8; 256]) -> Option<usize> {
     if input.is_empty() {
         return None;
     }
     let mut bits = [0usize; LANES];
-    let mut lane = 0usize;
-    for &b in input.iter().rev() {
+    let mut missing = false;
+    let mut chunks = input.rchunks_exact(LANES);
+    for chunk in &mut chunks {
+        for k in 0..LANES {
+            let l = usize::from(lengths[usize::from(chunk[LANES - 1 - k])]);
+            missing |= l == 0;
+            bits[k] += l;
+        }
+    }
+    for (k, &b) in chunks.remainder().iter().rev().enumerate() {
         let l = usize::from(lengths[usize::from(b)]);
-        if l == 0 {
-            return None;
-        }
-        bits[lane] += l;
-        lane += 1;
-        if lane == LANES {
-            lane = 0;
-        }
+        missing |= l == 0;
+        bits[k] += l;
+    }
+    if missing {
+        return None;
     }
     let mut size = table_size(lengths) + SIZE_BYTES;
     for (idx, &b) in bits.iter().enumerate() {
@@ -163,16 +170,16 @@ pub(crate) fn coded_size(input: &[u8], lengths: &[u8; 256]) -> Option<usize> {
 
 /// Encodes `input` using precomputed `lengths` into `output` (appending to `output`).
 /// Caller should ensure `coded_size(input, lengths).is_some()`.
+#[inline(never)]
 pub(crate) fn encode_with_lengths(
     input: &[u8],
     lengths: &[u8; 256],
     output: &mut alloc::vec::Vec<u8>,
 ) {
-    let mut code = [0u32; 256];
-    let mut width = [0usize; 256];
+    // Packed `(code << 8) | width` halves L1 lookup footprint (1 KiB vs 3 KiB).
+    let mut cw = [0u32; 256];
     if codes(lengths, |symbol, len, bits| {
-        code[symbol] = u32::from(bits);
-        width[symbol] = len;
+        cw[symbol] = (u32::from(bits) << 8) | (len as u32);
     })
     .is_err()
     {
@@ -224,9 +231,9 @@ pub(crate) fn encode_with_lengths(
         let mut count = 0usize;
         let mut j = lane;
         while j < n {
-            let symbol = usize::from(input[n - 1 - j]);
-            bits |= u64::from(code[symbol]) << count;
-            count += width[symbol];
+            let entry = cw[usize::from(input[n - 1 - j])];
+            bits |= u64::from(entry >> 8) << count;
+            count += (entry & 0xff) as usize;
             if count >= 32 {
                 output.extend_from_slice(&(bits as u32).to_le_bytes());
                 bits >>= 32;

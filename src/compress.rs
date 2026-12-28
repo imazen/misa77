@@ -26,9 +26,12 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use enough::Stop;
 
-use crate::encode::{entropy, entropy_optimal, heavy, light};
+use crate::encode::{OutputWriter, entropy, entropy_optimal, heavy, light};
 use crate::error::CompressionError;
-use crate::header::{MAX_SRC_SIZE, StreamFormat, compress_bound as format_compress_bound};
+use crate::header::{
+    ENTROPY_TAG, HEAVY_SMALL_LIM, HEAVY_TAG_S, LIGHT_SMALL_LIM, LIGHT_TAG, MAX_SRC_SIZE, SMALL,
+    StreamFormat, compress_bound as format_compress_bound,
+};
 
 /// Compression mode selecting the output format and speed/ratio trade-off for
 /// [`Compressor`].
@@ -221,12 +224,14 @@ impl Compressor {
     /// `output` does not need to be as large as [`Self::bound`] if the actual
     /// compressed stream fits; if `output` is too small for the produced
     /// stream, returns [`CompressionError::InsufficientSpace`].
+    #[inline]
     pub fn compress(
         &mut self,
         input: &[u8],
         output: &mut [u8],
         stop: impl Stop,
     ) -> Result<usize, CompressionError> {
+        let stop: &dyn Stop = &stop;
         stop.check()?;
         if (input.len() as u64) > MAX_SRC_SIZE {
             return Err(CompressionError::InputTooLarge);
@@ -234,64 +239,32 @@ impl Compressor {
 
         match self.mode {
             CompressionMode::LightFast => {
-                let st = self
-                    .light_state
-                    .get_or_insert_with(|| Box::new(light::State::default()));
-                light::encode_blitz(input, output, st, &stop)
+                compress_light_fast(&mut self.light_state, input, output, stop)
             }
             CompressionMode::LightSwift => {
-                let st = self
-                    .light_state
-                    .get_or_insert_with(|| Box::new(light::State::default()));
-                light::encode_swift(input, output, st, &stop)
+                compress_light_swift(&mut self.light_state, input, output, stop)
             }
             CompressionMode::LightBalanced => {
-                let st = self
-                    .light_state
-                    .get_or_insert_with(|| Box::new(light::State::default()));
-                light::encode_loose(input, output, st, &stop)
+                compress_light_balanced(&mut self.light_state, input, output, stop)
             }
             CompressionMode::LightKeen => {
-                let st = self
-                    .light_state
-                    .get_or_insert_with(|| Box::new(light::State::default()));
-                light::encode_keen(input, output, st, &stop)
+                compress_light_keen(&mut self.light_state, input, output, stop)
             }
             CompressionMode::LightOptimal => {
-                let st = self
-                    .light_state
-                    .get_or_insert_with(|| Box::new(light::State::default()));
-                light::encode_optimal(input, output, st, &stop)
+                compress_light_optimal(&mut self.light_state, input, output, stop)
             }
-            CompressionMode::Heavy => {
-                let st = self
-                    .heavy_state
-                    .get_or_insert_with(|| Box::new(heavy::State::default()));
-                heavy::encode_fast(st, input, output, &stop)
-            }
+            CompressionMode::Heavy => compress_heavy(&mut self.heavy_state, input, output, stop),
             CompressionMode::HeavyOptimal => {
-                let st = self
-                    .heavy_state
-                    .get_or_insert_with(|| Box::new(heavy::State::default()));
-                heavy::encode_optimal(st, input, output, &stop)
+                compress_heavy_optimal(&mut self.heavy_state, input, output, stop)
             }
             CompressionMode::EntropyFast => {
-                let st = self
-                    .entropy_fast_state
-                    .get_or_insert_with(|| Box::new(entropy::FastState::default()));
-                entropy::encode_fast(st, input, output, &stop)
+                compress_entropy_fast(&mut self.entropy_fast_state, input, output, stop)
             }
             CompressionMode::EntropyBalanced => {
-                let st = self
-                    .entropy_mid_state
-                    .get_or_insert_with(|| Box::new(entropy::MidState::default()));
-                entropy::encode_mid(st, input, output, &stop)
+                compress_entropy_balanced(&mut self.entropy_mid_state, input, output, stop)
             }
             CompressionMode::EntropyOptimal => {
-                let st = self
-                    .entropy_opt_state
-                    .get_or_insert_with(|| Box::new(entropy_optimal::OptimalState::default()));
-                entropy_optimal::encode_optimal(st, input, output, &stop)
+                compress_entropy_optimal(&mut self.entropy_opt_state, input, output, stop)
             }
         }
     }
@@ -303,6 +276,7 @@ impl Compressor {
     /// [`CompressionError::AllocationFailed`] on OOM, then truncates to the
     /// exact compressed byte length. For zero-allocation steady-state encoding,
     /// prefer [`Self::compress`] into a caller-reused buffer.
+    #[inline]
     pub fn compress_to_vec(
         &mut self,
         input: &[u8],
@@ -320,3 +294,159 @@ impl Compressor {
         Ok(out)
     }
 }
+
+#[inline]
+pub(crate) fn compress_oneshot(
+    input: &[u8],
+    mode: CompressionMode,
+) -> Result<Vec<u8>, CompressionError> {
+    if (input.len() as u64) > MAX_SRC_SIZE {
+        return Err(CompressionError::InputTooLarge);
+    }
+    let bound = format_compress_bound(input.len(), mode.format());
+    let mut out = bytemuck::allocation::try_zeroed_vec::<u8>(bound)
+        .map_err(|_| CompressionError::AllocationFailed)?;
+    let stop: &dyn Stop = &enough::Unstoppable;
+    let written = match mode {
+        CompressionMode::LightFast => compress_light_fast(&mut None, input, &mut out, stop)?,
+        CompressionMode::LightSwift => compress_light_swift(&mut None, input, &mut out, stop)?,
+        CompressionMode::LightBalanced => {
+            compress_light_balanced(&mut None, input, &mut out, stop)?
+        }
+        CompressionMode::LightKeen => compress_light_keen(&mut None, input, &mut out, stop)?,
+        CompressionMode::LightOptimal => compress_light_optimal(&mut None, input, &mut out, stop)?,
+        CompressionMode::Heavy => compress_heavy(&mut None, input, &mut out, stop)?,
+        CompressionMode::HeavyOptimal => compress_heavy_optimal(&mut None, input, &mut out, stop)?,
+        CompressionMode::EntropyFast => compress_entropy_fast(&mut None, input, &mut out, stop)?,
+        CompressionMode::EntropyBalanced => {
+            compress_entropy_balanced(&mut None, input, &mut out, stop)?
+        }
+        CompressionMode::EntropyOptimal => {
+            compress_entropy_optimal(&mut None, input, &mut out, stop)?
+        }
+    };
+    out.truncate(written);
+    Ok(out)
+}
+
+#[inline]
+fn encode_small_raw(tag: u64, input: &[u8], output: &mut [u8]) -> Result<usize, CompressionError> {
+    let mut writer = OutputWriter::new(output);
+    writer.write_slice(&((tag << 56) | (input.len() as u64)).to_le_bytes())?;
+    writer.write_slice(input)?;
+    Ok(writer.pos)
+}
+
+macro_rules! mode_runner {
+    ($name:ident, $state:ty, $func:path, input_first, $small_lim:expr, $tag:expr) => {
+        #[inline(never)]
+        fn $name(
+            slot: &mut Option<Box<$state>>,
+            input: &[u8],
+            output: &mut [u8],
+            stop: &dyn Stop,
+        ) -> Result<usize, CompressionError> {
+            if input.len() <= $small_lim {
+                return encode_small_raw($tag, input, output);
+            }
+            let st = slot.get_or_insert_with(|| Box::new(<$state>::default()));
+            $func(input, output, st, stop)
+        }
+    };
+    ($name:ident, $state:ty, $func:path, state_first, $small_lim:expr, $tag:expr) => {
+        #[inline(never)]
+        fn $name(
+            slot: &mut Option<Box<$state>>,
+            input: &[u8],
+            output: &mut [u8],
+            stop: &dyn Stop,
+        ) -> Result<usize, CompressionError> {
+            if input.len() <= $small_lim {
+                return encode_small_raw($tag, input, output);
+            }
+            let st = slot.get_or_insert_with(|| Box::new(<$state>::default()));
+            $func(st, input, output, stop)
+        }
+    };
+}
+
+mode_runner!(
+    compress_light_fast,
+    light::State,
+    light::encode_blitz,
+    input_first,
+    LIGHT_SMALL_LIM,
+    LIGHT_TAG
+);
+mode_runner!(
+    compress_light_swift,
+    light::State,
+    light::encode_swift,
+    input_first,
+    LIGHT_SMALL_LIM,
+    LIGHT_TAG
+);
+mode_runner!(
+    compress_light_balanced,
+    light::State,
+    light::encode_loose,
+    input_first,
+    LIGHT_SMALL_LIM,
+    LIGHT_TAG
+);
+mode_runner!(
+    compress_light_keen,
+    light::State,
+    light::encode_keen,
+    input_first,
+    LIGHT_SMALL_LIM,
+    LIGHT_TAG
+);
+mode_runner!(
+    compress_light_optimal,
+    light::State,
+    light::encode_optimal,
+    input_first,
+    LIGHT_SMALL_LIM,
+    LIGHT_TAG
+);
+mode_runner!(
+    compress_heavy,
+    heavy::State,
+    heavy::encode_fast,
+    state_first,
+    HEAVY_SMALL_LIM,
+    u64::from(HEAVY_TAG_S)
+);
+mode_runner!(
+    compress_heavy_optimal,
+    heavy::State,
+    heavy::encode_optimal,
+    state_first,
+    HEAVY_SMALL_LIM,
+    u64::from(HEAVY_TAG_S)
+);
+mode_runner!(
+    compress_entropy_fast,
+    entropy::FastState,
+    entropy::encode_fast,
+    state_first,
+    SMALL,
+    ENTROPY_TAG
+);
+mode_runner!(
+    compress_entropy_balanced,
+    entropy::MidState,
+    entropy::encode_mid,
+    state_first,
+    SMALL,
+    ENTROPY_TAG
+);
+mode_runner!(
+    compress_entropy_optimal,
+    entropy_optimal::OptimalState,
+    entropy_optimal::encode_optimal,
+    state_first,
+    SMALL,
+    ENTROPY_TAG
+);

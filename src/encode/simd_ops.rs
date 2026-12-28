@@ -714,24 +714,6 @@ pub(crate) fn rowpush8_v4(row: &mut [u32; 8], v: u32) {
 
 #[cfg(feature = "avx512")]
 #[attune(v4, cfg(avx512), import_intrinsics)]
-pub(crate) fn liveset_word64_v4(sa: &[i32; 64], lo: i32, hi: i32) -> u64 {
-    let vlo = _mm512_set1_epi32(lo);
-    let vhi = _mm512_set1_epi32(hi);
-    let mut bits = 0u64;
-    let mut g = 0usize;
-    while g < 4 {
-        if let Some(chunk) = sa.get(g * 16..).and_then(|s| s.first_chunk::<16>()) {
-            let v = _mm512_loadu_si512(chunk);
-            let m = _mm512_cmpge_epi32_mask(v, vlo) & _mm512_cmple_epi32_mask(v, vhi);
-            bits |= u64::from(m) << (g * 16);
-        }
-        g += 1;
-    }
-    bits
-}
-
-#[cfg(feature = "avx512")]
-#[attune(v4, cfg(avx512), import_intrinsics)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn relax_mid_v4<const WITH_SECOND: bool>(
     i: usize,
@@ -748,16 +730,77 @@ pub(crate) fn relax_mid_v4<const WITH_SECOND: bool>(
     rep1: &mut [u32],
     step1: &mut [u32],
 ) {
-    // Pure 256-bit AVX-512VL EVEX loop: 1-instruction unsigned `<` (`vpcmpud k`),
-    // 1-instruction `!=` (`vpcmpd k`), and 1-instruction register blend (`vpblendmd`)
-    // with unmasked stores (zero masked-store STLF stalls, zero 512-bit double-pumping).
-    let vbase = _mm256_set1_epi32(base as i32);
-    let vdis = _mm256_set1_epi32(dis as i32);
-    let vstep_inc = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
-    let vstep_base = _mm256_set1_epi32(step_base as i32);
-
+    // True 16-lane AVX-512 loop for spans of >= 9 lengths, with a plain 8-lane
+    // AVX2 blend tail for short spans (<= 8 lengths) to avoid EVEX mask latency
+    // on short-match workloads. Branchless unmasked stores avoid STLF stalls
+    // and data-dependent branch mispredictions.
     let mut len = first_len;
-    while len <= last_len {
+    if last_len.saturating_sub(len) >= 8 {
+        let vbase = _mm512_set1_epi32(base as i32);
+        let vdis = _mm512_set1_epi32(dis as i32);
+        let vstep_inc = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+        let vstep_base = _mm512_set1_epi32(step_base as i32);
+
+        while len <= last_len && last_len - len >= 8 {
+            let q = i + len;
+            let (Some(pr), Some(k0c), Some(r0c), Some(s0c), Some(k1c), Some(r1c), Some(s1c)) = (
+                price_row.get(len..).and_then(|s| s.first_chunk::<16>()),
+                key0.get_mut(q..).and_then(|s| s.first_chunk_mut::<16>()),
+                rep0.get_mut(q..).and_then(|s| s.first_chunk_mut::<16>()),
+                step0.get_mut(q..).and_then(|s| s.first_chunk_mut::<16>()),
+                key1.get_mut(q..).and_then(|s| s.first_chunk_mut::<16>()),
+                rep1.get_mut(q..).and_then(|s| s.first_chunk_mut::<16>()),
+                step1.get_mut(q..).and_then(|s| s.first_chunk_mut::<16>()),
+            ) else {
+                relax_mid_scalar::<WITH_SECOND>(
+                    i, base, price_row, dis, step_base, len, last_len, key0, rep0, step0, key1,
+                    rep1, step1,
+                );
+                return;
+            };
+
+            let nk = _mm512_add_epi32(vbase, _mm512_loadu_si512(pr));
+            let ns = _mm512_or_si512(
+                vstep_base,
+                _mm512_add_epi32(_mm512_set1_epi32(len as i32), vstep_inc),
+            );
+            let k0 = _mm512_loadu_si512(k0c);
+            let r0 = _mm512_loadu_si512(r0c);
+            let s0 = _mm512_loadu_si512(s0c);
+
+            let rem = last_len - len;
+            let valid: u16 = if rem >= 15 {
+                0xFFFF
+            } else {
+                ((2u32 << rem) - 1) as u16
+            };
+            let wins = _mm512_cmplt_epu32_mask(nk, k0) & valid;
+
+            if WITH_SECOND {
+                let k1 = _mm512_loadu_si512(k1c);
+                let r1 = _mm512_loadu_si512(r1c);
+                let s1 = _mm512_loadu_si512(s1c);
+
+                let other = _mm512_cmpneq_epi32_mask(r0, vdis);
+                let down = wins & other;
+                let k1_a = _mm512_mask_blend_epi32(down, k1, k0);
+                let r1_a = _mm512_mask_blend_epi32(down, r1, r0);
+                let s1_a = _mm512_mask_blend_epi32(down, s1, s0);
+                let second = (!wins) & valid & other & _mm512_cmplt_epu32_mask(nk, k1_a);
+                _mm512_storeu_si512(k1c, _mm512_mask_blend_epi32(second, k1_a, nk));
+                _mm512_storeu_si512(r1c, _mm512_mask_blend_epi32(second, r1_a, vdis));
+                _mm512_storeu_si512(s1c, _mm512_mask_blend_epi32(second, s1_a, ns));
+            }
+
+            _mm512_storeu_si512(k0c, _mm512_mask_blend_epi32(wins, k0, nk));
+            _mm512_storeu_si512(r0c, _mm512_mask_blend_epi32(wins, r0, vdis));
+            _mm512_storeu_si512(s0c, _mm512_mask_blend_epi32(wins, s0, ns));
+
+            len += 16;
+        }
+    }
+
+    if len <= last_len {
         let q = i + len;
         let (Some(pr), Some(k0c), Some(r0c), Some(s0c), Some(k1c), Some(r1c), Some(s1c)) = (
             price_row.get(len..).and_then(|s| s.first_chunk::<8>()),
@@ -774,10 +817,14 @@ pub(crate) fn relax_mid_v4<const WITH_SECOND: bool>(
             );
             return;
         };
+        let vbase = _mm256_set1_epi32(base as i32);
+        let vdis = _mm256_set1_epi32(dis as i32);
+        let vstep_inc = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+        let bit_lanes = _mm256_setr_epi32(1, 2, 4, 8, 16, 32, 64, 128);
 
         let nk = _mm256_add_epi32(vbase, _mm256_loadu_si256(pr));
         let ns = _mm256_or_si256(
-            vstep_base,
+            _mm256_set1_epi32(step_base as i32),
             _mm256_add_epi32(_mm256_set1_epi32(len as i32), vstep_inc),
         );
         let k0 = _mm256_loadu_si256(k0c);
@@ -785,103 +832,36 @@ pub(crate) fn relax_mid_v4<const WITH_SECOND: bool>(
         let s0 = _mm256_loadu_si256(s0c);
 
         let rem = last_len - len;
-        let valid: u8 = if rem >= 7 {
-            0xFF
-        } else {
-            ((2u32 << rem) - 1) as u8
-        };
-        let wins = _mm256_cmplt_epu32_mask(nk, k0) & valid;
+        let valid = if rem >= 7 { 0xFFu32 } else { (2u32 << rem) - 1 };
+        let vvalid = _mm256_cmpeq_epi32(
+            _mm256_and_si256(_mm256_set1_epi32(valid as i32), bit_lanes),
+            bit_lanes,
+        );
+        let lt0 = _mm256_and_si256(_mm256_cmpgt_epi32(k0, nk), vvalid);
 
         if WITH_SECOND {
             let k1 = _mm256_loadu_si256(k1c);
             let r1 = _mm256_loadu_si256(r1c);
             let s1 = _mm256_loadu_si256(s1c);
 
-            let other = _mm256_cmpneq_epi32_mask(r0, vdis);
-            let down = wins & other;
-            let k1_a = _mm256_mask_blend_epi32(down, k1, k0);
-            let r1_a = _mm256_mask_blend_epi32(down, r1, r0);
-            let s1_a = _mm256_mask_blend_epi32(down, s1, s0);
-            let second = (!wins) & valid & other & _mm256_cmplt_epu32_mask(nk, k1_a);
-            _mm256_storeu_si256(k1c, _mm256_mask_blend_epi32(second, k1_a, nk));
-            _mm256_storeu_si256(r1c, _mm256_mask_blend_epi32(second, r1_a, vdis));
-            _mm256_storeu_si256(s1c, _mm256_mask_blend_epi32(second, s1_a, ns));
+            let same0 = _mm256_cmpeq_epi32(r0, vdis);
+            let down = _mm256_andnot_si256(same0, lt0);
+            let k1_a = _mm256_blendv_epi8(k1, k0, down);
+            let r1_a = _mm256_blendv_epi8(r1, r0, down);
+            let s1_a = _mm256_blendv_epi8(s1, s0, down);
+
+            let lt1 = _mm256_cmpgt_epi32(k1_a, nk);
+            let not_win_and_other = _mm256_andnot_si256(_mm256_or_si256(lt0, same0), vvalid);
+            let second = _mm256_and_si256(not_win_and_other, lt1);
+
+            _mm256_storeu_si256(k1c, _mm256_blendv_epi8(k1_a, nk, second));
+            _mm256_storeu_si256(r1c, _mm256_blendv_epi8(r1_a, vdis, second));
+            _mm256_storeu_si256(s1c, _mm256_blendv_epi8(s1_a, ns, second));
         }
 
-        _mm256_storeu_si256(k0c, _mm256_mask_blend_epi32(wins, k0, nk));
-        _mm256_storeu_si256(r0c, _mm256_mask_blend_epi32(wins, r0, vdis));
-        _mm256_storeu_si256(s0c, _mm256_mask_blend_epi32(wins, s0, ns));
-
-        len += 8;
-    }
-}
-
-#[cfg(feature = "avx512")]
-#[attune(v4, cfg(avx512), import_intrinsics)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn relax_opt_v4<const K: usize>(
-    i: usize,
-    base: u32,
-    price_row: &[u32],
-    dis: u32,
-    tag: u32,
-    lo: usize,
-    each_end: usize,
-    key: &mut [&mut [u32]; 3],
-    rep: &mut [&mut [u32]; 3],
-    cost: &mut [&mut [u32]; 3],
-    link: &mut [&mut [u32]; 3],
-) {
-    let vbase = _mm256_set1_epi32(base as i32);
-    let vdis = _mm256_set1_epi32(dis as i32);
-    let mut len = lo;
-    while len <= each_end {
-        let q = i + len;
-        let Some(pr) = price_row.get(len..).and_then(|s| s.first_chunk::<8>()) else {
-            relax_opt_scalar::<K>(
-                i, base, price_row, dis, tag, len, each_end, key, rep, cost, link,
-            );
-            return;
-        };
-        let sum = _mm256_add_epi32(_mm256_loadu_si256(pr), vbase);
-        let mut has_rep = 0u8;
-        let mut beats_rep = 0u8;
-        let mut beats_any = 0u8;
-        let mut k = 0usize;
-        while k < K {
-            let (Some(kc), Some(rc)) = (
-                key[k].get(q..).and_then(|s| s.first_chunk::<8>()),
-                rep[k].get(q..).and_then(|s| s.first_chunk::<8>()),
-            ) else {
-                relax_opt_scalar::<K>(
-                    i, base, price_row, dis, tag, len, each_end, key, rep, cost, link,
-                );
-                return;
-            };
-            let lower = _mm256_cmplt_epu32_mask(sum, _mm256_loadu_si256(kc));
-            let same = _mm256_cmpeq_epi32_mask(_mm256_loadu_si256(rc), vdis);
-            has_rep |= same;
-            beats_rep |= same & lower;
-            beats_any |= lower;
-            k += 1;
-        }
-        let mut win = u32::from(beats_rep | (beats_any & !has_rep));
-        let rem = each_end - len;
-        if rem < 7 {
-            win &= (2u32 << rem) - 1;
-        }
-        while win != 0 {
-            let l = len + win.trailing_zeros() as usize;
-            win &= win - 1;
-            let ql = i + l;
-            let j = rival_scalar::<K>(ql, dis, key, rep);
-            let nk = base.wrapping_add(price_row[l]);
-            key[j][ql] = nk;
-            cost[j][ql] = nk;
-            rep[j][ql] = dis;
-            link[j][ql] = (l as u32) | tag;
-        }
-        len += 8;
+        _mm256_storeu_si256(k0c, _mm256_blendv_epi8(k0, nk, lt0));
+        _mm256_storeu_si256(r0c, _mm256_blendv_epi8(r0, vdis, lt0));
+        _mm256_storeu_si256(s0c, _mm256_blendv_epi8(s0, ns, lt0));
     }
 }
 
@@ -1370,15 +1350,6 @@ mod tests {
                     rowpush8_scalar(&mut r_s, 0xCAFE_BABE);
                     rowpush8_v4(&mut r_v, 0xCAFE_BABE);
                     assert_eq!(r_v, r_s);
-
-                    let mut sa = [0i32; 64];
-                    for s in &mut sa {
-                        *s = ((next_u64(rng) >> 40) as i32) - 500;
-                    }
-                    assert_eq!(
-                        liveset_word64_v4(&sa, -100, 5000),
-                        liveset_word64_scalar(&sa, -100, 5000)
-                    );
                 }
 
                 for with_second in [false, true] {
@@ -1434,70 +1405,6 @@ mod tests {
                             );
                         }
                     }
-                }
-
-                for each_end in [4usize, 11, 16, 19, 32] {
-                    let mut pr = [0x3FFF_FFFFu32; 64];
-                    for p in pr.iter_mut().take(33).skip(1) {
-                        *p = ((next_u64(rng) >> 48) as u32) + 100;
-                    }
-                    let mut ks = [
-                        vec![0x7FFF_FFFFu32; 96],
-                        vec![0x7FFF_FFFFu32; 96],
-                        vec![0x7FFF_FFFFu32; 96],
-                    ];
-                    let mut rs = [vec![0u32; 96], vec![0u32; 96], vec![0u32; 96]];
-                    let mut cs = [vec![0u32; 96], vec![0u32; 96], vec![0u32; 96]];
-                    let mut ls = [vec![0u32; 96], vec![0u32; 96], vec![0u32; 96]];
-                    for k in 0..3 {
-                        for idx in 0..96 {
-                            ks[k][idx] = ((next_u64(rng) >> 46) as u32) + 500;
-                            rs[k][idx] = ((next_u64(rng) >> 60) as u32) + 32;
-                            cs[k][idx] = ks[k][idx];
-                            ls[k][idx] = idx as u32;
-                        }
-                    }
-                    let (mut kv, mut rv, mut cv, mut lv) =
-                        (ks.clone(), rs.clone(), cs.clone(), ls.clone());
-                    {
-                        let [a, b, c] = &mut ks;
-                        let [d, e, f] = &mut rs;
-                        let [g, h, i] = &mut cs;
-                        let [j, k, l] = &mut ls;
-                        relax_opt_scalar::<3>(
-                            7,
-                            1500,
-                            &pr,
-                            36,
-                            0x1100_0000,
-                            3,
-                            each_end,
-                            &mut [a, b, c],
-                            &mut [d, e, f],
-                            &mut [g, h, i],
-                            &mut [j, k, l],
-                        );
-                    }
-                    {
-                        let [a, b, c] = &mut kv;
-                        let [d, e, f] = &mut rv;
-                        let [g, h, i] = &mut cv;
-                        let [j, k, l] = &mut lv;
-                        relax_opt_v4::<3>(
-                            7,
-                            1500,
-                            &pr,
-                            36,
-                            0x1100_0000,
-                            3,
-                            each_end,
-                            &mut [a, b, c],
-                            &mut [d, e, f],
-                            &mut [g, h, i],
-                            &mut [j, k, l],
-                        );
-                    }
-                    assert_eq!((kv, rv, cv, lv), (ks, rs, cs, ls));
                 }
             }
 

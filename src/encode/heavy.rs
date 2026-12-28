@@ -489,7 +489,7 @@ pub(crate) fn encode_fast(
     state: &mut State,
     input: &[u8],
     output: &mut [u8],
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     stop.check()?;
     let use_small = input.len() <= CODEBOOK_S_LIM;
@@ -1185,7 +1185,7 @@ fn heavy_opt_v3_t(
     writer: &mut OutputWriter<'_>,
     tables: &DecodeTables,
     book: &ParseBook,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), CompressionError> {
     use crate::encode::simd_ops::{lcp_long_v3, liveset_word64_v3, mismatch48_v3};
     heavy_optimal_body!(
@@ -1210,7 +1210,7 @@ fn heavy_opt_neon_t(
     writer: &mut OutputWriter<'_>,
     tables: &DecodeTables,
     book: &ParseBook,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), CompressionError> {
     use crate::encode::simd_ops::{lcp_long_neon, liveset_word64_neon, mismatch48_neon};
     heavy_optimal_body!(
@@ -1234,7 +1234,7 @@ fn heavy_opt_scalar_t(
     writer: &mut OutputWriter<'_>,
     tables: &DecodeTables,
     book: &ParseBook,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), CompressionError> {
     heavy_optimal_body!(
         state,
@@ -1253,7 +1253,7 @@ pub(crate) fn encode_optimal(
     state: &mut State,
     input: &[u8],
     output: &mut [u8],
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     stop.check()?;
     let use_small = input.len() <= CODEBOOK_S_LIM;

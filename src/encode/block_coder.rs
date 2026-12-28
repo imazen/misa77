@@ -136,32 +136,66 @@ pub(crate) struct PriceTable {
 }
 
 impl PriceTable {
-    pub(crate) fn boxed_prior() -> Box<Self> {
+    #[inline(never)]
+    fn build_prior_box() -> Box<Self> {
+        // Zero-initialized literal lowers to a single `calloc` instead of a
+        // ~18 KiB per-field init routine; `compute_prior` populates every field.
         let mut pt = Box::new(Self {
             cmd: [0; 256],
-            lit: [8 * PRICE_UNIT; 256],
+            lit: [0; 256],
             sub: false,
-            o1: [8 * PRICE_UNIT; 256],
-            o2: [[8 * PRICE_UNIT; 256]; 2],
-            o3: [[8 * PRICE_UNIT; 256]; 3],
-            f1: [PRICE_UNIT; 2],
-            f2: [PRICE_UNIT; 2],
-            merge: time_price(CYC_MERGE),
-            far: time_price(CYC_FAR),
+            o1: [0; 256],
+            o2: [[0; 256]; 2],
+            o3: [[0; 256]; 3],
+            f1: [0; 2],
+            f2: [0; 2],
+            merge: 0,
+            far: 0,
             lit_price: [0; RUN_TAB + 1],
             lit_first: [0; RUN_TAB + 1],
             match_price: [0; LEN_TAB + 1],
             match_first: [0; LEN_TAB + 1],
-            carry_price: [[[COST_INF; LEN_TAB + 1]; RUN_TAB + 1]; 2],
+            carry_price: [[[0; LEN_TAB + 1]; RUN_TAB + 1]; 2],
             carry_cmd: [[[0; LEN_TAB + 1]; RUN_TAB + 1]; 2],
             token_cnt: [[0; LEN_TAB + 1]; TK_CNT],
             run_extra: [0; RUN_TAB + 1],
         });
-        pt.set_prior();
+        pt.compute_prior();
         pt
     }
 
+    #[cfg(feature = "std")]
+    fn cached_prior() -> &'static Self {
+        static PRIOR: std::sync::OnceLock<Box<PriceTable>> = std::sync::OnceLock::new();
+        PRIOR.get_or_init(Self::build_prior_box)
+    }
+
+    #[inline(never)]
+    pub(crate) fn boxed_prior() -> Box<Self> {
+        #[cfg(feature = "std")]
+        {
+            Box::new(Self::cached_prior().clone())
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            Self::build_prior_box()
+        }
+    }
+
+    #[inline(never)]
     pub(crate) fn set_prior(&mut self) {
+        #[cfg(feature = "std")]
+        {
+            self.clone_from(Self::cached_prior());
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            self.compute_prior();
+        }
+    }
+
+    #[inline(never)]
+    fn compute_prior(&mut self) {
         let cmd_time = time_price(CYC_CMD + CYC_FIRST);
         for (c, slot) in self.cmd.iter_mut().enumerate() {
             let is_r = c < codebook::FIRST_NEW as usize;
@@ -201,6 +235,7 @@ impl PriceTable {
         self.build_run_extra();
     }
 
+    #[inline(never)]
     pub(crate) fn set_from_streams(&mut self, p: &Streams, same_block: bool) {
         let cc = &p.code[C_CMD];
         let mut class_cnt = [0.0f64; 2];
@@ -283,6 +318,7 @@ impl PriceTable {
         out[1] = p;
     }
 
+    #[inline(never)]
     pub(crate) fn build_splits(&mut self) {
         self.lit_price[0] = 0;
         self.lit_first[0] = 0;
@@ -342,58 +378,61 @@ impl PriceTable {
             }
 
             for run in 0..=RUN_TAB {
-                for len in 0..=LEN_TAB {
-                    let mut best = COST_INF;
-                    let mut best_cmd = 0u8;
-                    if len != 0 {
-                        for a in 0..=run.min(MAX_LIT) {
-                            let tp = tail_price[a][len];
-                            if tp >= COST_INF {
-                                continue;
-                            }
-                            let price = tp.saturating_add(self.lit_price[run - a]);
-                            let c = tail_cmd[a][len];
-                            if price < best || (price == best && c < best_cmd) {
-                                best = price;
-                                best_cmd = c;
-                            }
+                let cp = &mut self.carry_price[cls][run];
+                let cc = &mut self.carry_cmd[cls][run];
+                cp.fill(COST_INF);
+                cc.fill(0);
+                for a in 0..=run.min(MAX_LIT) {
+                    let lp = self.lit_price[run - a];
+                    let tp_row = &tail_price[a];
+                    let tc_row = &tail_cmd[a];
+                    for len in 1..=LEN_TAB {
+                        let tp = tp_row[len];
+                        if tp >= COST_INF {
+                            continue;
+                        }
+                        let price = tp.saturating_add(lp);
+                        let c = tc_row[len];
+                        let best = cp[len];
+                        if price < best || (price == best && c < cc[len]) {
+                            cp[len] = price;
+                            cc[len] = c;
                         }
                     }
-                    self.carry_price[cls][run][len] = best;
-                    self.carry_cmd[cls][run][len] = best_cmd;
                 }
             }
         }
     }
 
+    #[inline(never)]
     pub(crate) fn build_run_extra(&mut self) {
+        self.run_extra.fill(0);
+        let mut extras = [0i64; RUN_TAB + 1];
         let mut total = 0u64;
         for kind in 0..TK_CNT {
             let cls = class_of(kind as u8);
             for len in 1..=LEN_TAB {
-                if self.carry_price[cls][0][len] < COST_INF {
-                    total += u64::from(self.token_cnt[kind][len]);
+                let cnt = self.token_cnt[kind][len];
+                if cnt == 0 {
+                    continue;
+                }
+                let p0 = self.carry_price[cls][0][len];
+                if p0 >= COST_INF {
+                    continue;
+                }
+                total += u64::from(cnt);
+                let cnt_i = i64::from(cnt);
+                let p0_i = i64::from(p0);
+                for (r, slot) in extras.iter_mut().enumerate().skip(1) {
+                    let pr = self.carry_price[cls][r][len];
+                    *slot += cnt_i * (i64::from(pr) - p0_i);
                 }
             }
         }
-        for r in 0..=RUN_TAB {
-            let mut extra = 0i64;
-            for kind in 0..TK_CNT {
-                let cls = class_of(kind as u8);
-                for len in 1..=LEN_TAB {
-                    let p0 = self.carry_price[cls][0][len];
-                    if p0 < COST_INF {
-                        let pr = self.carry_price[cls][r][len];
-                        extra +=
-                            i64::from(self.token_cnt[kind][len]) * (i64::from(pr) - i64::from(p0));
-                    }
-                }
+        for (dst, &extra) in self.run_extra[1..].iter_mut().zip(&extras[1..]) {
+            if extra > 0 {
+                *dst = (extra as u64).checked_div(total).unwrap_or(0) as u32;
             }
-            self.run_extra[r] = if total != 0 && extra > 0 {
-                (extra as u64 / total) as u32
-            } else {
-                0
-            };
         }
     }
 
@@ -581,6 +620,7 @@ impl Streams {
     /// Converts LZ `tokens` over `text[block_offset..block_offset + block_len]`
     /// into command, literal (plain & SUB), offset, and flag byte streams.
     /// Returns the repeat distance active at the end of the block.
+    #[inline(never)]
     pub(crate) fn emit(
         &mut self,
         text: &[u8],
@@ -682,6 +722,7 @@ impl Streams {
 
     /// Computes histograms, optimal Huffman lengths, raw-vs-Huffman choice per
     /// stream, and plain-vs-SUB choice.
+    #[inline(never)]
     pub(crate) fn analyse(&mut self) {
         pack_flags(&self.f1, &mut self.f1_bits);
         pack_flags(&self.f2, &mut self.f2_bits);
@@ -730,6 +771,7 @@ impl Streams {
 
     /// Serializes the analysed block into `buf` (cleared first), or returns `None`
     /// if a stored raw block is strictly smaller / doesn't meet `STORE_GAIN`.
+    #[inline(never)]
     pub(crate) fn write_block_or_store(
         &self,
         raw_block: &[u8],

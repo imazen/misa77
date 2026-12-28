@@ -30,7 +30,7 @@ impl Sais {
         s: &[u8],
         sa: &mut [i32],
         rank: &mut [i32],
-        stop: &impl Stop,
+        stop: &dyn Stop,
     ) -> Result<(), CompressionError> {
         let n = s.len();
         if n == 0 {
@@ -78,7 +78,7 @@ impl Sais {
         st_off: usize,
         cnt_off: usize,
         lms_off: usize,
-        stop: &impl Stop,
+        stop: &dyn Stop,
     ) -> Result<(), CompressionError> {
         let n = s.len();
         if n == 0 {
