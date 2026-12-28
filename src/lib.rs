@@ -87,7 +87,7 @@
 //! | `decode-entropy` | yes | Entropy decoder and its scratch space (implies `alloc`) |
 //! | `compress` | yes | [`Compressor` type][compressor-link] and [`CompressionMode` enum][mode-link] (implies `alloc`) |
 //! | `simd` | yes | SIMD kernels for AVX2, NEON, and Wasm with `simd128` |
-//! | `avx512` | no | Runtime-dispatched AVX-512 for Light and Entropy encoding and Entropy decoding (implies `simd`) |
+//! | `avx512` | no | Runtime-dispatched AVX-512 for Light and Entropy encoding (implies `simd`) |
 //! | `heavy-batched` | no | Eight-token Heavy decode loop shared by both codebooks |
 //! | `heavy-windowed` | no | Specialized Heavy fixed-window loops (implies `heavy-batched`) |
 //! | `__unchecked` | no | Experimental x86_64 bounds-check-elided Entropy paths (implies `decode-entropy`, `simd`) |

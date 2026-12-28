@@ -1,6 +1,10 @@
 # <img src="https://raw.githubusercontent.com/imazen/misa77/main/assets/icon.svg" width="32" height="32" align="absmiddle" alt=""> misa77
 
 <!-- crates.io:skip-start -->
+[![crates.io](https://img.shields.io/crates/v/misa77.svg?style=flat-square)](https://crates.io/crates/misa77)
+[![docs.rs](https://img.shields.io/docsrs/misa77?style=flat-square)](https://docs.rs/misa77/latest/misa77/)
+[![deps.rs](https://deps.rs/crate/misa77/latest/status.svg?style=flat-square)](https://deps.rs/crate/misa77/latest)
+[![codecov](https://img.shields.io/codecov/c/github/imazen/misa77?style=flat-square)](https://codecov.io/gh/imazen/misa77)
 [![MSRV](https://img.shields.io/badge/MSRV-1.89-52525b?style=flat-square)](https://github.com/imazen/misa77/blob/main/Cargo.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-0f766e?style=flat-square)](#license--attribution)
 <!-- crates.io:skip-end -->
@@ -13,7 +17,7 @@ Pure-Rust lossless decompression and compression for all three [misa77](https://
 
 ```toml
 [dependencies]
-misa77 = "0.2.0"
+misa77 = "0.3.0"
 ```
 
 One-shot compression and bomb-safe bounded decompression (`compress` / `alloc`, default-enabled):
@@ -57,7 +61,7 @@ assert_eq!(&output[..outcome.output_written], data);
 
 ## Where misa77 fits
 
-`misa77` occupies a distinct region of the **Decode Speed × Compressed Size** Pareto front — delivering multi-GB/s decoding in pure `#![forbid(unsafe_code)]` Rust (`4.6–16.2 GB/s` on x86-64 Zen 4; `4.5–27.3 GB/s` on ARM64 Apple Silicon across Entropy, Heavy, and Light) at sizes tighter than LZ4 — in exchange for slower encoding than [`zstd`](https://crates.io/crates/zstd) and [`lz4_flex`](https://crates.io/crates/lz4_flex). The historical Heavy figures use the fixed-window decoder.
+`misa77` occupies a distinct region of the **Decode Speed × Compressed Size** Pareto front — delivering multi-GB/s decoding in pure `#![forbid(unsafe_code)]` Rust (`4.6–16.2 GB/s` on x86-64 Zen 4; `4.5–27.3 GB/s` on ARM64 Apple Silicon across Entropy, Heavy, and Light) at sizes tighter than LZ4 — in exchange for slower encoding than [`zstd`](https://crates.io/crates/zstd) and [`lz4_flex`](https://crates.io/crates/lz4_flex).
 
 - **Great fit:** Read-heavy caches, immutable assets, image/tile planes, IPC payloads decoded many times, or anywhere decompression latency and memory safety matter most (past roughly 8–20 reads per write, faster decode repays the encode cost).
 - **Prefer peers when:** Write-once/read-once streaming or maximum encode throughput is the bottleneck (`lz4_flex` and `zstd` fast levels excel at Encode Speed × Size), or when standard framing interoperability (`zstd` RFC 8878 / `zenflate` gzip/zlib) is required.
@@ -117,28 +121,12 @@ Select a mode with `Compressor::with_mode(CompressionMode::...)` or by upstream 
 | `decode-entropy` | yes | Decode Entropy streams (implies `alloc`) |
 | `compress` | yes | `Compressor`, `CompressionMode`, and `compress` (implies `alloc`) |
 | `simd` | yes | AVX2, NEON, and Wasm `simd128` kernels via `archmage` |
-| `avx512` | no | Runtime-dispatched AVX-512 for Light and Entropy encoding and Entropy decoding (implies `simd`) |
+| `avx512` | no | Runtime-dispatched AVX-512 for Light and Entropy encoding (implies `simd`) |
 | `heavy-batched` | no | Eight-token Heavy decode loop shared by both codebooks |
 | `heavy-windowed` | no | Specialized Heavy fixed-window loops (implies `heavy-batched`) |
-| `__unchecked` | no | Experimental x86-64 bounds-check-elided Entropy paths (implies `decode-entropy`, `simd`) |
-| `__asm` | no | Experimental x86-64 naked-asm 12-lane Huffman kernel (implies `__unchecked`) |
-| `__asm-commands` | no | Experimental x86-64 naked-asm Entropy command-replay kernels (implies `__asm`) |
-| `forbid-unsafe` | no | Overrides `__unchecked`/`__asm`/`__asm-commands` and restores `#![forbid(unsafe_code)]` |
+| `forbid-unsafe` | no | Overrides experimental unsafe features and restores `#![forbid(unsafe_code)]` |
 
-Default builds keep SIMD enabled, including runtime AVX2 detection on x86-64.
-Add `features = ["avx512"]` to restore the AVX-512 kernels enabled by default
-in 0.2. They increase encoder code size and do not accelerate Light or Heavy
-decoding.
-
-Use the default single-token Heavy loop for the smallest linked code. Enable
-`heavy-batched` for faster decode with a small code-size increase, or
-`heavy-windowed` for the fixed-window fast paths. All three tiers decode
-both Heavy codebooks and HeavyOptimal output without heap allocation.
-Enable `heavy-windowed` when upgrading from 0.1 if you want the fixed-window
-decode path used by that release.
-
-The experimental 0.1 feature names `unchecked`, `asm`, and `asm-commands`
-now have the `__` prefix. For example, use `__asm-commands` in Cargo feature lists.
+Default builds keep `simd` (runtime AVX2, NEON, and Wasm `simd128`) and the compact single-token Heavy decoder. Opt into `avx512` for AVX-512 Light/Entropy encoding (larger code; does not accelerate decoding), or `heavy-batched` / `heavy-windowed` for faster Heavy decoding. Experimental x86-64 measurement features (`__unchecked`, `__asm`, `__asm-commands`) are unstable and overridden by `forbid-unsafe`; see [CHANGELOG.md](https://github.com/imazen/misa77/blob/main/CHANGELOG.md) for `0.1`/`0.2` migration notes.
 
 ### Choosing a decoder
 
@@ -193,8 +181,8 @@ at your option.
 
 | | |
 |:--|:--|
-| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · [jxl-encoder] · [zenbitmaps] · [zentiff] · [ultrahdr] |
-| Internals & compression | [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] · [zenav1-svt] · [zenflate] · [zenzstd] · **misa77** · [zenhash] |
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · [jxl-encoder] · [zenbitmaps] · [zentiff] |
+| Internals & compression | [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] · [zenav1-svt] · [zenflate] · [zenzstd] · [zenhash] |
 | Processing & color | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] · [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] · [zenyuv] · [lcms] |
 | Pipeline, metrics & ML | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zensim] · [zensim-regress] · [fast-ssim2] · [butteraugli] · [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] · [imazen-26] |
 | Rust foundations | [archmage] · [magetypes] · [magemath] · [enough] · [how-far] · [how-far-really] · [whereat] · [zenbench] · [winarm-cpufeatures] · [cargo-copter] · [cargo-read] |
@@ -214,7 +202,6 @@ at your option.
 [jxl-encoder]: https://github.com/imazen/jxl-encoder
 [zenbitmaps]: https://github.com/imazen/zenbitmaps
 [zentiff]: https://github.com/imazen/zenextras
-[ultrahdr]: https://github.com/imazen/ultrahdr
 [rav1d-safe]: https://github.com/imazen/rav1d-safe
 [zenavif-parse]: https://github.com/imazen/zenavif
 [zenavif-serialize]: https://github.com/imazen/zenavif

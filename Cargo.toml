@@ -1,6 +1,6 @@
 [package]
 name = "misa77"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Pure Rust lossless misa77 decompression and compression (Light, Heavy, and Entropy formats)"
@@ -60,7 +60,7 @@ compress = ["alloc"]
 ## Disable for scalar-only paths and zero proc-macro dependencies.
 simd = ["dep:archmage"]
 
-## Opt into AVX-512 for Light and Entropy encoding and Entropy command counting.
+## Opt into AVX-512 for Light (L3, L4) and Entropy (L11, L12) encoding.
 ## Implies `simd` and forwards to `archmage/avx512`.
 avx512 = ["simd", "archmage/avx512"]
 

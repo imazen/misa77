@@ -1,26 +1,69 @@
 # Changelog
 
+[![Commits since latest release](https://img.shields.io/github/commits-since/imazen/misa77/latest?style=flat-square)](https://github.com/imazen/misa77/releases)
+
 All notable changes to `misa77` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed
-
-- `avx512` is now opt-in to reduce encoder code size. Default builds keep
-  `simd` and runtime AVX2 detection on x86-64. Add `features = ["avx512"]`
-  to retain the previous SIMD selection.
-- Removed `magetypes` and its AArch64 dependency on `rustversion`. Entropy
-  delta restoration now uses `archmage` to select the existing x86-64, NEON
-  or Wasm SIMD kernel, with one scalar fallback shared by all builds.
-
 ### QUEUED BREAKING CHANGES
 
-- With default features disabled, add `decode-entropy` to read Entropy
-  streams. Enabling `alloc`, `std` or `compress` alone now leaves out that
-  decoder. Light and Heavy can use `std` and `simd` for runtime CPU detection
-  on x86-64. Default builds still decode all three formats.
+(none)
+
+## [0.3.0] - 2026-12-28
+
+### Breaking Changes
+
+- **Opt-in `decode-entropy` when default features are disabled (`#5`):** With
+  `default-features = false`, add `decode-entropy` to decode Entropy streams
+  (levels 11–13). Enabling `alloc`, `std`, or `compress` alone now omits the
+  Entropy decoder and its scratch buffer, returning
+  `DecompressionError::UnsupportedFormat(StreamFormat::Entropy)` before
+  allocating output. Light and Heavy decoders can now use `std` + `simd` for
+  runtime CPU detection on x86-64 without pulling in Entropy decoding. Default
+  builds still decode all three formats.
+- **Opt-in `avx512` (`#7`):** Removed `avx512` from `default` features to
+  reduce encoder code size while keeping `simd` (runtime AVX2 on x86-64, NEON
+  on AArch64, and Wasm `simd128`) enabled by default. Add
+  `features = ["avx512"]` to opt back into runtime-dispatched AVX-512 encoder
+  kernels.
+
+### Changed
+
+- **Dropped `magetypes` dependency (`#6`):** Removed `magetypes` (and its
+  AArch64 `rustversion` build dependency). Entropy DELTA restoration now
+  dispatches directly through `archmage` across x86-64, NEON, and Wasm
+  `simd128` with one shared scalar fallback.
+- **Scalar fallback on x86-64 targets without SSE2 (`#3`):** Decode and
+  compression now compile and fall back cleanly to scalar paths when x86-64
+  targets omit `sse2` (e.g., bare-metal `x86_64-unknown-none`).
+
+### Performance & Code Size
+
+- **Constant-mode dead-code elimination & one-shot dispatch (`#8`):** Outlined
+  all 10 `CompressionMode` arms, marked top-level `compress`/`decompress` and
+  `Compressor::compress`/`compress_to_vec` `#[inline]`, added
+  `compress_oneshot` (eliminating unused `Compressor` drop glue), and handled
+  small-mode inputs before allocating encoder state. Fixes the fat-LTO inliner
+  cliff (`-62.9%` `.text` on fixed `HeavyOptimal` with `avx512`, `-20.4%` on
+  dynamic all-levels v3, `-27.2%` on Wasm `simd128` fixed `code` section, and
+  `-40%` on small one-shot `EntropyBalanced`).
+- **Staggered DP buffers & true 16-lane AVX-512 `L12` (`#8`):** Packed
+  `EntropyBalanced` (`L12`, 6 arrays, 640 B stagger) and `EntropyOptimal`
+  (`L13`, 12 arrays, 320 B stagger) DP tables into single staggered allocations
+  to eliminate 4K aliasing stalls across all architectures (`-8%` on `L12`
+  AVX2). Split `L12` table/DP/backtrack phases and upgraded `relax_mid_v4` to
+  true 16-lane `_mm512` with an AVX2 8-lane tail (`-9.2%..-9.8%` on Zen 4
+  binary, `-3.1%` on image planes).
+- **Internal kernel & hot-path cleanup (`#8`):** Erased internal `&impl Stop`
+  to `&dyn Stop` (public `impl Stop` API unchanged), deduplicated Huffman
+  pass-6 decoders and `opt_parse_k!`, cached `PriceTable` prior via `OnceLock`
+  (`std`), improved `PriceTable::build_splits` L1 locality and Huffman
+  encoding, and pruned AVX-512 tiers that measured flat or slower than AVX2 on
+  Zen 4 (`L1`, `L2`, `L5`, `L13`, `count_new_commands`), keeping proven wins
+  (`L3`, `L4`, `L11`, `L12`).
 
 ## [0.2.0] - 2026-12-18
 
