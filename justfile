@@ -13,7 +13,7 @@ test-all-tiers:
     cargo test --no-default-features --features std,simd,forbid-unsafe
     cargo test --no-default-features --features decode-entropy
     cargo test --no-default-features --features decode-entropy,compress,simd
-    cargo test --no-default-features --features std,decode-entropy,compress,simd
+    cargo test --features avx512
     cargo test --no-default-features --features alloc,compress
     cargo test --no-default-features --features alloc,compress,simd
     cargo test --no-default-features --features std,compress,simd
@@ -54,6 +54,7 @@ check-wasm:
 # Strict Clippy across default and experimental tiers
 clippy:
     cargo clippy --all-targets -- -D warnings
+    cargo clippy --all-targets --features avx512 -- -D warnings
     cargo clippy --all-targets --no-default-features -- -D warnings
     cargo clippy --all-targets --no-default-features --features alloc -- -D warnings
     cargo clippy --all-targets --no-default-features --features std,compress,simd -- -D warnings

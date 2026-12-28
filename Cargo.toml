@@ -41,7 +41,7 @@ features = ["std", "decode-entropy", "compress", "simd", "avx512"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["std", "decode-entropy", "compress", "simd", "avx512"]
+default = ["std", "decode-entropy", "compress", "simd"]
 
 ## Standard library integration (implies `alloc` and enables runtime detection with `simd`).
 std = ["alloc", "archmage?/std"]
@@ -60,7 +60,7 @@ compress = ["alloc"]
 ## Disable for scalar-only paths and zero proc-macro dependencies.
 simd = ["dep:archmage"]
 
-## Runtime-dispatched AVX-512 (x86-64-v4) SIMD kernels for encoders and decoders.
+## Opt into AVX-512 for Light and Entropy encoding and Entropy command counting.
 ## Implies `simd` and forwards to `archmage/avx512`.
 avx512 = ["simd", "archmage/avx512"]
 

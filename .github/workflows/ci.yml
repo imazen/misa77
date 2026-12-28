@@ -49,6 +49,10 @@ jobs:
         with:
           targets: wasm32-unknown-unknown,x86_64-unknown-none
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Check that default SIMD excludes AVX-512
+        run: |
+          features=$(cargo tree --locked -e normal --depth 0 -f '{f}')
+          [[ ",$features," == *,simd,* && ",$features," != *,avx512,* ]]
       - name: Test no_std zero-alloc (Light + Heavy)
         run: cargo test --no-default-features
       - name: Test allocation helpers and SIMD dispatch without Entropy decoding
@@ -56,11 +60,11 @@ jobs:
           cargo test --no-default-features --features alloc
           cargo test --no-default-features --features std,simd,forbid-unsafe
           cargo test --no-default-features --features std,compress,simd
-      - name: Test all decoders with and without std
+      - name: Test all decoders in no_std and with AVX-512 enabled
         run: |
           cargo test --no-default-features --features decode-entropy
           cargo test --no-default-features --features decode-entropy,compress,simd
-          cargo test --no-default-features --features std,decode-entropy,compress,simd
+          cargo test --features avx512
       - name: Test Heavy decode tiers
         run: |
           cargo test --features heavy-batched
@@ -150,6 +154,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --features avx512 -- -D warnings
       - run: cargo clippy --all-targets --no-default-features -- -D warnings
       - run: cargo clippy --all-targets --no-default-features --features alloc -- -D warnings
       - run: cargo clippy --all-targets --features heavy-windowed -- -D warnings
