@@ -5,7 +5,7 @@
 
 Pure-Rust lossless decompression and compression for all three [misa77](https://github.com/welcome-to-the-sunny-side/misa77) v0.9.0 stream formats (**Light**, **Heavy**, and **Entropy**), built for fast, memory-safe decoding on read-heavy workloads.
 
-`no_std` (zero-alloc Light & Heavy decode) · `#![forbid(unsafe_code)]` default · MSRV 1.89 · x86-64 (AVX2 / AVX-512) / aarch64 (NEON) / wasm32 SIMD · `enough::Stop` cancellation · MIT OR Apache-2.0
+`no_std` (zero-alloc Light & Heavy decode) · `#![forbid(unsafe_code)]` default · MSRV 1.89 · x86-64 (AVX2 / optional AVX-512) / aarch64 (NEON) / wasm32 SIMD · `enough::Stop` cancellation · MIT OR Apache-2.0
 
 ## Quick start
 
@@ -102,13 +102,18 @@ Select a mode with `Compressor::with_mode(CompressionMode::...)` or by upstream 
 | `decode-entropy` | yes | Decode Entropy streams (implies `alloc`) |
 | `compress` | yes | `Compressor`, `CompressionMode`, and `compress` (implies `alloc`) |
 | `simd` | yes | AVX2, NEON, and Wasm `simd128` kernels via `archmage` |
-| `avx512` | yes | Runtime-dispatched safe AVX-512 (x86-64-v4) kernels (implies `simd`) |
+| `avx512` | no | Runtime-dispatched AVX-512 for Light and Entropy encoding and Entropy decoding (implies `simd`) |
 | `heavy-batched` | no | Eight-token Heavy decode loop shared by both codebooks |
 | `heavy-windowed` | no | Specialized Heavy fixed-window loops (implies `heavy-batched`) |
 | `__unchecked` | no | Experimental x86-64 bounds-check-elided Entropy paths (implies `decode-entropy`, `simd`) |
 | `__asm` | no | Experimental x86-64 naked-asm 12-lane Huffman kernel (implies `__unchecked`) |
 | `__asm-commands` | no | Experimental x86-64 naked-asm Entropy command-replay kernels (implies `__asm`) |
 | `forbid-unsafe` | no | Overrides `__unchecked`/`__asm`/`__asm-commands` and restores `#![forbid(unsafe_code)]` |
+
+Default builds keep SIMD enabled, including runtime AVX2 detection on x86-64.
+Add `features = ["avx512"]` to restore the AVX-512 kernels enabled by default
+in 0.2. They increase encoder code size and do not accelerate Light or Heavy
+decoding.
 
 Use the default single-token Heavy loop for the smallest linked code. Enable
 `heavy-batched` for faster decode with a small code-size increase, or
@@ -145,7 +150,7 @@ a Light or Heavy mode. For Wasm SIMD, enable `simd` and target `+simd128`.
 
 - **Always (`--no-default-features`):** [`enough`](https://crates.io/crates/enough) (`0.4`, Imazen zero-dep cooperative cancellation trait; `#![forbid(unsafe_code)]`).
 - **Optional (`alloc`, default on):** [`bytemuck`](https://crates.io/crates/bytemuck) (`1.25`, widely audited zero-dependency fallible allocation helpers via `extern_crate_alloc`).
-- **Optional (`simd` / `avx512`, default on):** [`archmage`](https://crates.io/crates/archmage) (`0.9`, Imazen token-gated runtime SIMD dispatch; never exposed in `misa77`'s public API).
+- **Optional (`simd` on by default, `avx512` opt-in):** [`archmage`](https://crates.io/crates/archmage) (`0.9`, Imazen token-gated runtime SIMD dispatch; never exposed in `misa77`'s public API).
 - Zero C/C++ dependencies, zero build scripts, and zero third-party compression crates in `[dependencies]`.
 
 ## Minimum supported Rust version

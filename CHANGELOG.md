@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `avx512` is now opt-in to reduce encoder code size. Default builds keep
+  `simd` and runtime AVX2 detection on x86-64. Add `features = ["avx512"]`
+  to retain the previous SIMD selection.
 - Removed `magetypes` and its AArch64 dependency on `rustversion`. Entropy
   delta restoration now uses `archmage` to select the existing x86-64, NEON
   or Wasm SIMD kernel, with one scalar fallback shared by all builds.
