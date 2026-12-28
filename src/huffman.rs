@@ -92,7 +92,8 @@ impl Workspace {
 // ascending symbol order per bit length using 4-way interleaved quarter
 // histograms and scatter cursors (zero store-forwarding stalls, zero bounds
 // checks, zero data-dependent branches, zero per-bucket memcpy).
-fn build(workspace: &mut Workspace, lengths: &[u8; 256]) -> Result<bool, DecompressionError> {
+// Returns `Some(sym)` when the code is a singleton alphabet.
+fn build(workspace: &mut Workspace, lengths: &[u8; 256]) -> Result<Option<u8>, DecompressionError> {
     let Workspace { table, order } = workspace;
     let mut c0 = [0_u16; LENGTHS];
     let mut c1 = [0_u16; LENGTHS];
@@ -144,13 +145,8 @@ fn build(workspace: &mut Workspace, lengths: &[u8; 256]) -> Result<bool, Decompr
         if total != 1 || start[2] != 1 {
             return Err(BAD);
         }
-        let sym = lengths.iter().position(|&l| l == 1).ok_or(BAD)?;
-        let entry = 1_u16 | ((sym as u16) << 8);
-        // Require the singleton's canonical zero bit.
-        for (i, slot) in table.iter_mut().enumerate() {
-            *slot = if i & 1 == 0 { entry } else { 0 };
-        }
-        return Ok(true);
+        let sym = lengths.iter().position(|&l| l == 1).ok_or(BAD)? as u8;
+        return Ok(Some(sym));
     }
 
     for i in 0..64 {
@@ -194,7 +190,7 @@ fn build(workspace: &mut Workspace, lengths: &[u8; 256]) -> Result<bool, Decompr
             code += 1;
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 #[inline]
@@ -314,11 +310,13 @@ fn try_lane_windows6<'a, const WIN: usize>(
     ])
 }
 
+const HALF_ROUND: usize = ROUND - 6;
+
 macro_rules! huf_sym_fast {
     ($table:ident, $out:ident, $bits:ident, $idx:expr, $last:literal) => {{
         let entry = $table[$bits as usize & (TABLE_SIZE - 1)];
         $bits >>= u32::from(entry & 63);
-        let at = ROUND - 1 - $idx;
+        let at = HALF_ROUND - 1 - $idx;
         if $last {
             $out[at] = (entry >> 8) as u8;
         } else {
@@ -336,112 +334,121 @@ macro_rules! huf_refill_fast {
 }
 
 macro_rules! huf_row6_fast {
-    ($table:ident, $out:ident, $row:expr, $l0:expr,
+    ($table:ident, $out:ident, $row:expr,
      $b0:ident, $b1:ident, $b2:ident, $b3:ident, $b4:ident, $b5:ident) => {{
-        huf_sym_fast!($table, $out, $b0, $row * LANES + $l0, false);
-        huf_sym_fast!($table, $out, $b1, $row * LANES + $l0 + 1, false);
-        huf_sym_fast!($table, $out, $b2, $row * LANES + $l0 + 2, false);
-        huf_sym_fast!($table, $out, $b3, $row * LANES + $l0 + 3, false);
-        huf_sym_fast!($table, $out, $b4, $row * LANES + $l0 + 4, false);
-        huf_sym_fast!($table, $out, $b5, $row * LANES + $l0 + 5, true);
+        huf_sym_fast!($table, $out, $b0, $row * LANES, false);
+        huf_sym_fast!($table, $out, $b1, $row * LANES + 1, false);
+        huf_sym_fast!($table, $out, $b2, $row * LANES + 2, false);
+        huf_sym_fast!($table, $out, $b3, $row * LANES + 3, false);
+        huf_sym_fast!($table, $out, $b4, $row * LANES + 4, false);
+        huf_sym_fast!($table, $out, $b5, $row * LANES + 5, true);
     }};
 }
 
 macro_rules! huf_row6_fast_refill {
-    ($win:expr, $mask:expr, $table:ident, $out:ident, $row:expr, $l0:expr,
+    ($win:expr, $mask:expr, $table:ident, $out:ident, $row:expr,
      $s0:ident, $b0:ident, $o0:ident,
      $s1:ident, $b1:ident, $o1:ident,
      $s2:ident, $b2:ident, $o2:ident,
      $s3:ident, $b3:ident, $o3:ident,
      $s4:ident, $b4:ident, $o4:ident,
      $s5:ident, $b5:ident, $o5:ident) => {{
-        huf_sym_fast!($table, $out, $b0, $row * LANES + $l0, false);
+        huf_sym_fast!($table, $out, $b0, $row * LANES, false);
         huf_refill_fast!($win, $mask, $s0, $o0, $b0);
-        huf_sym_fast!($table, $out, $b1, $row * LANES + $l0 + 1, false);
+        huf_sym_fast!($table, $out, $b1, $row * LANES + 1, false);
         huf_refill_fast!($win, $mask, $s1, $o1, $b1);
-        huf_sym_fast!($table, $out, $b2, $row * LANES + $l0 + 2, false);
+        huf_sym_fast!($table, $out, $b2, $row * LANES + 2, false);
         huf_refill_fast!($win, $mask, $s2, $o2, $b2);
-        huf_sym_fast!($table, $out, $b3, $row * LANES + $l0 + 3, false);
+        huf_sym_fast!($table, $out, $b3, $row * LANES + 3, false);
         huf_refill_fast!($win, $mask, $s3, $o3, $b3);
-        huf_sym_fast!($table, $out, $b4, $row * LANES + $l0 + 4, false);
+        huf_sym_fast!($table, $out, $b4, $row * LANES + 4, false);
         huf_refill_fast!($win, $mask, $s4, $o4, $b4);
-        huf_sym_fast!($table, $out, $b5, $row * LANES + $l0 + 5, true);
+        huf_sym_fast!($table, $out, $b5, $row * LANES + 5, true);
         huf_refill_fast!($win, $mask, $s5, $o5, $b5);
     }};
 }
 
 macro_rules! huf_pass6_fast_body {
-    ($win:expr, $mask:expr, $table:ident, $slices:ident, $lanes:ident, $chunks:ident, $l0:expr) => {{
+    ($win:expr, $mask:expr, $table:ident, $slices:ident, $lanes:ident, $chunks:ident, $is_lo:ident) => {{
         let [s0, s1, s2, s3, s4, s5] = *$slices;
-        let mut b0 = $lanes[$l0].bits;
-        let mut b1 = $lanes[$l0 + 1].bits;
-        let mut b2 = $lanes[$l0 + 2].bits;
-        let mut b3 = $lanes[$l0 + 3].bits;
-        let mut b4 = $lanes[$l0 + 4].bits;
-        let mut b5 = $lanes[$l0 + 5].bits;
+        let mut b0 = $lanes[0].bits;
+        let mut b1 = $lanes[1].bits;
+        let mut b2 = $lanes[2].bits;
+        let mut b3 = $lanes[3].bits;
+        let mut b4 = $lanes[4].bits;
+        let mut b5 = $lanes[5].bits;
         let mut o0 = 0usize;
         let mut o1 = 0usize;
         let mut o2 = 0usize;
         let mut o3 = 0usize;
         let mut o4 = 0usize;
         let mut o5 = 0usize;
+        let base = if $is_lo { 6usize } else { 0usize };
 
         for chunk in $chunks.iter_mut().rev() {
-            huf_row6_fast!($table, chunk, 0, $l0, b0, b1, b2, b3, b4, b5);
-            huf_row6_fast!($table, chunk, 1, $l0, b0, b1, b2, b3, b4, b5);
-            huf_row6_fast!($table, chunk, 2, $l0, b0, b1, b2, b3, b4, b5);
-            huf_row6_fast!($table, chunk, 3, $l0, b0, b1, b2, b3, b4, b5);
+            let Some(dst) = chunk
+                .get_mut(base..)
+                .and_then(|s| s.first_chunk_mut::<HALF_ROUND>())
+            else {
+                break;
+            };
+            huf_row6_fast!($table, dst, 0, b0, b1, b2, b3, b4, b5);
+            huf_row6_fast!($table, dst, 1, b0, b1, b2, b3, b4, b5);
+            huf_row6_fast!($table, dst, 2, b0, b1, b2, b3, b4, b5);
+            huf_row6_fast!($table, dst, 3, b0, b1, b2, b3, b4, b5);
             huf_row6_fast_refill!(
-                $win, $mask, $table, chunk, 4, $l0, s0, b0, o0, s1, b1, o1, s2, b2, o2, s3, b3, o3,
-                s4, b4, o4, s5, b5, o5
+                $win, $mask, $table, dst, 4, s0, b0, o0, s1, b1, o1, s2, b2, o2, s3, b3, o3, s4,
+                b4, o4, s5, b5, o5
             );
         }
 
-        $lanes[$l0].bits = b0;
-        $lanes[$l0 + 1].bits = b1;
-        $lanes[$l0 + 2].bits = b2;
-        $lanes[$l0 + 3].bits = b3;
-        $lanes[$l0 + 4].bits = b4;
-        $lanes[$l0 + 5].bits = b5;
-        $lanes[$l0].pos += o0;
-        $lanes[$l0 + 1].pos += o1;
-        $lanes[$l0 + 2].pos += o2;
-        $lanes[$l0 + 3].pos += o3;
-        $lanes[$l0 + 4].pos += o4;
-        $lanes[$l0 + 5].pos += o5;
+        $lanes[0].bits = b0;
+        $lanes[1].bits = b1;
+        $lanes[2].bits = b2;
+        $lanes[3].bits = b3;
+        $lanes[4].bits = b4;
+        $lanes[5].bits = b5;
+        $lanes[0].pos += o0;
+        $lanes[1].pos += o1;
+        $lanes[2].pos += o2;
+        $lanes[3].pos += o3;
+        $lanes[4].pos += o4;
+        $lanes[5].pos += o5;
     }};
 }
 
-#[cfg(feature = "simd")]
+#[cfg(all(
+    feature = "simd",
+    not(all(feature = "__asm", not(feature = "forbid-unsafe")))
+))]
 #[archmage::attune(wrap, inline(never))]
-fn decode_pass6_fast_v3<const L0: usize, const WIN: usize, const MASK: usize>(
+fn decode_pass6_fast_v3<const WIN: usize, const MASK: usize>(
     _token: X64V3Token,
     table: &[u16; TABLE_SIZE],
     slices: &[&[u8; WIN]; 6],
-    lanes: &mut [Lane; LANES],
+    lanes: &mut [Lane; 6],
     chunks: &mut [[u8; ROUND]],
+    is_lo: bool,
 ) {
-    huf_pass6_fast_body!(WIN, MASK, table, slices, lanes, chunks, L0);
+    huf_pass6_fast_body!(WIN, MASK, table, slices, lanes, chunks, is_lo);
 }
 
 #[inline(never)]
-fn decode_pass6_fast_scalar<const L0: usize, const WIN: usize, const MASK: usize>(
+fn decode_pass6_fast_scalar<const WIN: usize, const MASK: usize>(
     table: &[u16; TABLE_SIZE],
     slices: &[&[u8; WIN]; 6],
-    lanes: &mut [Lane; LANES],
+    lanes: &mut [Lane; 6],
     chunks: &mut [[u8; ROUND]],
+    is_lo: bool,
 ) {
-    huf_pass6_fast_body!(WIN, MASK, table, slices, lanes, chunks, L0);
+    huf_pass6_fast_body!(WIN, MASK, table, slices, lanes, chunks, is_lo);
 }
 
 macro_rules! huf_symbol {
     ($table:ident, $out:ident, $bits:ident, $idx:expr, $last:literal) => {{
         let entry = $table[$bits as usize & (TABLE_SIZE - 1)];
-        if SINGLETON && entry & 63 == 0 {
-            return Err(BAD);
-        }
         $bits >>= u32::from(entry & 63);
-        let at = ROUND - 1 - $idx;
+        let at = HALF_ROUND - 1 - $idx;
         if $last {
             $out[at] = (entry >> 8) as u8;
         } else {
@@ -460,50 +467,51 @@ macro_rules! huf_refill_local {
 }
 
 macro_rules! huf_row6 {
-    ($table:ident, $out:ident, $row:expr, $l0:expr,
+    ($table:ident, $out:ident, $row:expr,
      $b0:ident, $b1:ident, $b2:ident, $b3:ident, $b4:ident, $b5:ident) => {{
-        huf_symbol!($table, $out, $b0, $row * LANES + $l0, false);
-        huf_symbol!($table, $out, $b1, $row * LANES + $l0 + 1, false);
-        huf_symbol!($table, $out, $b2, $row * LANES + $l0 + 2, false);
-        huf_symbol!($table, $out, $b3, $row * LANES + $l0 + 3, false);
-        huf_symbol!($table, $out, $b4, $row * LANES + $l0 + 4, false);
-        huf_symbol!($table, $out, $b5, $row * LANES + $l0 + 5, true);
+        huf_symbol!($table, $out, $b0, $row * LANES, false);
+        huf_symbol!($table, $out, $b1, $row * LANES + 1, false);
+        huf_symbol!($table, $out, $b2, $row * LANES + 2, false);
+        huf_symbol!($table, $out, $b3, $row * LANES + 3, false);
+        huf_symbol!($table, $out, $b4, $row * LANES + 4, false);
+        huf_symbol!($table, $out, $b5, $row * LANES + 5, true);
     }};
 }
 
 macro_rules! huf_row6_refill {
-    ($table:ident, $input:ident, $out:ident, $row:expr, $l0:expr,
+    ($table:ident, $input:ident, $out:ident, $row:expr,
      $b0:ident, $p0:ident, $b1:ident, $p1:ident, $b2:ident, $p2:ident,
      $b3:ident, $p3:ident, $b4:ident, $p4:ident, $b5:ident, $p5:ident) => {{
-        huf_symbol!($table, $out, $b0, $row * LANES + $l0, false);
+        huf_symbol!($table, $out, $b0, $row * LANES, false);
         huf_refill_local!($input, $p0, $b0);
-        huf_symbol!($table, $out, $b1, $row * LANES + $l0 + 1, false);
+        huf_symbol!($table, $out, $b1, $row * LANES + 1, false);
         huf_refill_local!($input, $p1, $b1);
-        huf_symbol!($table, $out, $b2, $row * LANES + $l0 + 2, false);
+        huf_symbol!($table, $out, $b2, $row * LANES + 2, false);
         huf_refill_local!($input, $p2, $b2);
-        huf_symbol!($table, $out, $b3, $row * LANES + $l0 + 3, false);
+        huf_symbol!($table, $out, $b3, $row * LANES + 3, false);
         huf_refill_local!($input, $p3, $b3);
-        huf_symbol!($table, $out, $b4, $row * LANES + $l0 + 4, false);
+        huf_symbol!($table, $out, $b4, $row * LANES + 4, false);
         huf_refill_local!($input, $p4, $b4);
-        huf_symbol!($table, $out, $b5, $row * LANES + $l0 + 5, true);
+        huf_symbol!($table, $out, $b5, $row * LANES + 5, true);
         huf_refill_local!($input, $p5, $b5);
     }};
 }
 
 macro_rules! huf_pass6_checked_body {
-    ($table:ident, $input:ident, $lanes:ident, $chunks:ident, $l0:expr, $check:expr) => {{
-        let mut b0 = $lanes[$l0].bits;
-        let mut b1 = $lanes[$l0 + 1].bits;
-        let mut b2 = $lanes[$l0 + 2].bits;
-        let mut b3 = $lanes[$l0 + 3].bits;
-        let mut b4 = $lanes[$l0 + 4].bits;
-        let mut b5 = $lanes[$l0 + 5].bits;
-        let mut p0 = $lanes[$l0].pos;
-        let mut p1 = $lanes[$l0 + 1].pos;
-        let mut p2 = $lanes[$l0 + 2].pos;
-        let mut p3 = $lanes[$l0 + 3].pos;
-        let mut p4 = $lanes[$l0 + 4].pos;
-        let mut p5 = $lanes[$l0 + 5].pos;
+    ($table:ident, $input:ident, $lanes:ident, $chunks:ident, $is_lo:ident, $check:ident) => {{
+        let mut b0 = $lanes[0].bits;
+        let mut b1 = $lanes[1].bits;
+        let mut b2 = $lanes[2].bits;
+        let mut b3 = $lanes[3].bits;
+        let mut b4 = $lanes[4].bits;
+        let mut b5 = $lanes[5].bits;
+        let mut p0 = $lanes[0].pos;
+        let mut p1 = $lanes[1].pos;
+        let mut p2 = $lanes[2].pos;
+        let mut p3 = $lanes[3].pos;
+        let mut p4 = $lanes[4].pos;
+        let mut p5 = $lanes[5].pos;
+        let base = if $is_lo { 6usize } else { 0usize };
 
         let lim = $input.len().saturating_sub(8 + MAX_REFILL_ADVANCE);
         let mut completed = 0usize;
@@ -511,28 +519,34 @@ macro_rules! huf_pass6_checked_body {
             if $check && (p4 > lim || p5 > lim) {
                 break;
             }
-            huf_row6!($table, chunk, 0, $l0, b0, b1, b2, b3, b4, b5);
-            huf_row6!($table, chunk, 1, $l0, b0, b1, b2, b3, b4, b5);
-            huf_row6!($table, chunk, 2, $l0, b0, b1, b2, b3, b4, b5);
-            huf_row6!($table, chunk, 3, $l0, b0, b1, b2, b3, b4, b5);
+            let Some(dst) = chunk
+                .get_mut(base..)
+                .and_then(|s| s.first_chunk_mut::<HALF_ROUND>())
+            else {
+                break;
+            };
+            huf_row6!($table, dst, 0, b0, b1, b2, b3, b4, b5);
+            huf_row6!($table, dst, 1, b0, b1, b2, b3, b4, b5);
+            huf_row6!($table, dst, 2, b0, b1, b2, b3, b4, b5);
+            huf_row6!($table, dst, 3, b0, b1, b2, b3, b4, b5);
             huf_row6_refill!(
-                $table, $input, chunk, 4, $l0, b0, p0, b1, p1, b2, p2, b3, p3, b4, p4, b5, p5
+                $table, $input, dst, 4, b0, p0, b1, p1, b2, p2, b3, p3, b4, p4, b5, p5
             );
             completed += 1;
         }
 
-        $lanes[$l0].bits = b0;
-        $lanes[$l0 + 1].bits = b1;
-        $lanes[$l0 + 2].bits = b2;
-        $lanes[$l0 + 3].bits = b3;
-        $lanes[$l0 + 4].bits = b4;
-        $lanes[$l0 + 5].bits = b5;
-        $lanes[$l0].pos = p0;
-        $lanes[$l0 + 1].pos = p1;
-        $lanes[$l0 + 2].pos = p2;
-        $lanes[$l0 + 3].pos = p3;
-        $lanes[$l0 + 4].pos = p4;
-        $lanes[$l0 + 5].pos = p5;
+        $lanes[0].bits = b0;
+        $lanes[1].bits = b1;
+        $lanes[2].bits = b2;
+        $lanes[3].bits = b3;
+        $lanes[4].bits = b4;
+        $lanes[5].bits = b5;
+        $lanes[0].pos = p0;
+        $lanes[1].pos = p1;
+        $lanes[2].pos = p2;
+        $lanes[3].pos = p3;
+        $lanes[4].pos = p4;
+        $lanes[5].pos = p5;
         Ok(completed)
     }};
 }
@@ -541,26 +555,33 @@ macro_rules! huf_pass6_checked_body {
 // writes into L1D-hot lines without keeping all 12 lanes live in one frame.
 const TILE_ROUNDS: usize = 32;
 
-#[cfg(feature = "simd")]
+#[cfg(all(
+    feature = "simd",
+    not(all(feature = "__asm", not(feature = "forbid-unsafe")))
+))]
 #[archmage::attune(wrap, inline(never))]
-fn decode_pass6_checked_v3<const SINGLETON: bool, const L0: usize, const CHECK: bool>(
+fn decode_pass6_checked_v3(
     _token: X64V3Token,
     table: &[u16; TABLE_SIZE],
     input: &[u8],
-    lanes: &mut [Lane; LANES],
+    lanes: &mut [Lane; 6],
     chunks: &mut [[u8; ROUND]],
+    is_lo: bool,
+    check: bool,
 ) -> Result<usize, DecompressionError> {
-    huf_pass6_checked_body!(table, input, lanes, chunks, L0, CHECK)
+    huf_pass6_checked_body!(table, input, lanes, chunks, is_lo, check)
 }
 
 #[inline(never)]
-fn decode_pass6_checked_scalar<const SINGLETON: bool, const L0: usize, const CHECK: bool>(
+fn decode_pass6_checked_scalar(
     table: &[u16; TABLE_SIZE],
     input: &[u8],
-    lanes: &mut [Lane; LANES],
+    lanes: &mut [Lane; 6],
     chunks: &mut [[u8; ROUND]],
+    is_lo: bool,
+    check: bool,
 ) -> Result<usize, DecompressionError> {
-    huf_pass6_checked_body!(table, input, lanes, chunks, L0, CHECK)
+    huf_pass6_checked_body!(table, input, lanes, chunks, is_lo, check)
 }
 
 // Experimental: whole-batch twelve-lane Huffman round as one naked x86_64 asm
@@ -1104,8 +1125,22 @@ fn decode_batch_v3_asm(
     (out_end as usize - final_pos as usize) / ROUND
 }
 
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
-fn decode_batch_v3<const SINGLETON: bool>(
+#[inline(always)]
+fn split_lanes6(lanes: &mut [Lane; LANES]) -> (&mut [Lane; 6], &mut [Lane; 6]) {
+    let (lo, hi) = lanes.split_at_mut(6);
+    (
+        lo.first_chunk_mut::<6>().unwrap(),
+        hi.first_chunk_mut::<6>().unwrap(),
+    )
+}
+
+#[cfg(all(
+    target_arch = "x86_64",
+    target_feature = "sse2",
+    feature = "simd",
+    not(all(feature = "__asm", not(feature = "forbid-unsafe")))
+))]
+fn decode_batch_v3(
     token: X64V3Token,
     table: &[u16; TABLE_SIZE],
     input: &[u8],
@@ -1119,51 +1154,55 @@ fn decode_batch_v3<const SINGLETON: bool>(
     }
     let mut total_completed = 0usize;
     let mut end = chunks.len();
-    if !SINGLETON {
-        while end > 0 {
-            let (Some(s_hi), Some(s_lo)) = (
-                try_lane_windows6::<FAST_WIN_264>(input, lanes, 6),
-                try_lane_windows6::<FAST_WIN_264>(input, lanes, 0),
-            ) else {
-                break;
-            };
-            let start = end.saturating_sub(FAST_TILE_36);
-            let tile = &mut chunks[start..end];
-            decode_pass6_fast_v3::<6, FAST_WIN_264, FAST_MASK_264>(
-                token, table, &s_hi, lanes, tile,
-            );
-            decode_pass6_fast_v3::<0, FAST_WIN_264, FAST_MASK_264>(
-                token, table, &s_lo, lanes, tile,
-            );
-            total_completed += tile.len();
-            end = start;
-        }
-        while end > 0 {
-            let (Some(s_hi), Some(s_lo)) = (
-                try_lane_windows6::<FAST_WIN_72>(input, lanes, 6),
-                try_lane_windows6::<FAST_WIN_72>(input, lanes, 0),
-            ) else {
-                break;
-            };
-            let start = end.saturating_sub(FAST_TILE_9);
-            let tile = &mut chunks[start..end];
-            decode_pass6_fast_v3::<6, FAST_WIN_72, FAST_MASK_72>(token, table, &s_hi, lanes, tile);
-            decode_pass6_fast_v3::<0, FAST_WIN_72, FAST_MASK_72>(token, table, &s_lo, lanes, tile);
-            total_completed += tile.len();
-            end = start;
-        }
+    while end > 0 {
+        let (Some(s_hi), Some(s_lo)) = (
+            try_lane_windows6::<FAST_WIN_264>(input, lanes, 6),
+            try_lane_windows6::<FAST_WIN_264>(input, lanes, 0),
+        ) else {
+            break;
+        };
+        let start = end.saturating_sub(FAST_TILE_36);
+        let tile = &mut chunks[start..end];
+        let (lanes_lo, lanes_hi) = split_lanes6(lanes);
+        decode_pass6_fast_v3::<FAST_WIN_264, FAST_MASK_264>(
+            token, table, &s_hi, lanes_hi, tile, false,
+        );
+        decode_pass6_fast_v3::<FAST_WIN_264, FAST_MASK_264>(
+            token, table, &s_lo, lanes_lo, tile, true,
+        );
+        total_completed += tile.len();
+        end = start;
+    }
+    while end > 0 {
+        let (Some(s_hi), Some(s_lo)) = (
+            try_lane_windows6::<FAST_WIN_72>(input, lanes, 6),
+            try_lane_windows6::<FAST_WIN_72>(input, lanes, 0),
+        ) else {
+            break;
+        };
+        let start = end.saturating_sub(FAST_TILE_9);
+        let tile = &mut chunks[start..end];
+        let (lanes_lo, lanes_hi) = split_lanes6(lanes);
+        decode_pass6_fast_v3::<FAST_WIN_72, FAST_MASK_72>(
+            token, table, &s_hi, lanes_hi, tile, false,
+        );
+        decode_pass6_fast_v3::<FAST_WIN_72, FAST_MASK_72>(
+            token, table, &s_lo, lanes_lo, tile, true,
+        );
+        total_completed += tile.len();
+        end = start;
     }
     while end > 0 {
         let start = end.saturating_sub(TILE_ROUNDS);
         let tile = &mut chunks[start..end];
         let tile_len = tile.len();
-        let done = decode_pass6_checked_v3::<SINGLETON, 6, true>(token, table, input, lanes, tile)?;
+        let (lanes_lo, lanes_hi) = split_lanes6(lanes);
+        let done = decode_pass6_checked_v3(token, table, input, lanes_hi, tile, false, true)?;
         if done == 0 {
             break;
         }
         let pass2_tile = &mut tile[tile_len - done..];
-        let _ =
-            decode_pass6_checked_v3::<SINGLETON, 0, false>(token, table, input, lanes, pass2_tile)?;
+        let _ = decode_pass6_checked_v3(token, table, input, lanes_lo, pass2_tile, true, false)?;
         total_completed += done;
         if done < tile_len {
             break;
@@ -1173,7 +1212,7 @@ fn decode_batch_v3<const SINGLETON: bool>(
     Ok(total_completed)
 }
 
-fn decode_batch_scalar<const SINGLETON: bool>(
+fn decode_batch_scalar(
     table: &[u16; TABLE_SIZE],
     input: &[u8],
     lanes: &mut [Lane; LANES],
@@ -1186,47 +1225,49 @@ fn decode_batch_scalar<const SINGLETON: bool>(
     }
     let mut total_completed = 0usize;
     let mut end = chunks.len();
-    if !SINGLETON {
-        while end > 0 {
-            let (Some(s_hi), Some(s_lo)) = (
-                try_lane_windows6::<FAST_WIN_264>(input, lanes, 6),
-                try_lane_windows6::<FAST_WIN_264>(input, lanes, 0),
-            ) else {
-                break;
-            };
-            let start = end.saturating_sub(FAST_TILE_36);
-            let tile = &mut chunks[start..end];
-            decode_pass6_fast_scalar::<6, FAST_WIN_264, FAST_MASK_264>(table, &s_hi, lanes, tile);
-            decode_pass6_fast_scalar::<0, FAST_WIN_264, FAST_MASK_264>(table, &s_lo, lanes, tile);
-            total_completed += tile.len();
-            end = start;
-        }
-        while end > 0 {
-            let (Some(s_hi), Some(s_lo)) = (
-                try_lane_windows6::<FAST_WIN_72>(input, lanes, 6),
-                try_lane_windows6::<FAST_WIN_72>(input, lanes, 0),
-            ) else {
-                break;
-            };
-            let start = end.saturating_sub(FAST_TILE_9);
-            let tile = &mut chunks[start..end];
-            decode_pass6_fast_scalar::<6, FAST_WIN_72, FAST_MASK_72>(table, &s_hi, lanes, tile);
-            decode_pass6_fast_scalar::<0, FAST_WIN_72, FAST_MASK_72>(table, &s_lo, lanes, tile);
-            total_completed += tile.len();
-            end = start;
-        }
+    while end > 0 {
+        let (Some(s_hi), Some(s_lo)) = (
+            try_lane_windows6::<FAST_WIN_264>(input, lanes, 6),
+            try_lane_windows6::<FAST_WIN_264>(input, lanes, 0),
+        ) else {
+            break;
+        };
+        let start = end.saturating_sub(FAST_TILE_36);
+        let tile = &mut chunks[start..end];
+        let (lanes_lo, lanes_hi) = split_lanes6(lanes);
+        decode_pass6_fast_scalar::<FAST_WIN_264, FAST_MASK_264>(
+            table, &s_hi, lanes_hi, tile, false,
+        );
+        decode_pass6_fast_scalar::<FAST_WIN_264, FAST_MASK_264>(table, &s_lo, lanes_lo, tile, true);
+        total_completed += tile.len();
+        end = start;
+    }
+    while end > 0 {
+        let (Some(s_hi), Some(s_lo)) = (
+            try_lane_windows6::<FAST_WIN_72>(input, lanes, 6),
+            try_lane_windows6::<FAST_WIN_72>(input, lanes, 0),
+        ) else {
+            break;
+        };
+        let start = end.saturating_sub(FAST_TILE_9);
+        let tile = &mut chunks[start..end];
+        let (lanes_lo, lanes_hi) = split_lanes6(lanes);
+        decode_pass6_fast_scalar::<FAST_WIN_72, FAST_MASK_72>(table, &s_hi, lanes_hi, tile, false);
+        decode_pass6_fast_scalar::<FAST_WIN_72, FAST_MASK_72>(table, &s_lo, lanes_lo, tile, true);
+        total_completed += tile.len();
+        end = start;
     }
     while end > 0 {
         let start = end.saturating_sub(TILE_ROUNDS);
         let tile = &mut chunks[start..end];
         let tile_len = tile.len();
-        let done = decode_pass6_checked_scalar::<SINGLETON, 6, true>(table, input, lanes, tile)?;
+        let (lanes_lo, lanes_hi) = split_lanes6(lanes);
+        let done = decode_pass6_checked_scalar(table, input, lanes_hi, tile, false, true)?;
         if done == 0 {
             break;
         }
         let pass2_tile = &mut tile[tile_len - done..];
-        let _ =
-            decode_pass6_checked_scalar::<SINGLETON, 0, false>(table, input, lanes, pass2_tile)?;
+        let _ = decode_pass6_checked_scalar(table, input, lanes_lo, pass2_tile, true, false)?;
         total_completed += done;
         if done < tile_len {
             break;
@@ -1236,7 +1277,7 @@ fn decode_batch_scalar<const SINGLETON: bool>(
     Ok(total_completed)
 }
 
-fn decode_batch<const SINGLETON: bool>(
+fn decode_batch(
     table: &[u16; TABLE_SIZE],
     input: &[u8],
     lanes: &mut [Lane; LANES],
@@ -1245,28 +1286,59 @@ fn decode_batch<const SINGLETON: bool>(
 ) -> Result<usize, DecompressionError> {
     #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
     if let Some(token) = X64V3Token::summon() {
-        #[cfg(all(feature = "__unchecked", not(feature = "forbid-unsafe")))]
-        if !SINGLETON {
+        #[cfg(all(feature = "__asm", not(feature = "forbid-unsafe")))]
+        {
             if output.len() != rounds * ROUND {
                 return Err(BAD);
             }
-            #[cfg(all(feature = "__asm", not(feature = "forbid-unsafe")))]
             return Ok(decode_batch_v3_asm(token, table, input, lanes, output));
         }
-        return decode_batch_v3::<SINGLETON>(token, table, input, lanes, output, rounds);
+        #[cfg(not(all(feature = "__asm", not(feature = "forbid-unsafe"))))]
+        return decode_batch_v3(token, table, input, lanes, output, rounds);
     }
-    decode_batch_scalar::<SINGLETON>(table, input, lanes, output, rounds)
+    decode_batch_scalar(table, input, lanes, output, rounds)
+}
+
+#[cold]
+#[inline(never)]
+fn decode_singleton(
+    sym: u8,
+    payload: &[u8],
+    spans: &[(usize, usize); LANES],
+    output: &mut [u8],
+    stop: &dyn Stop,
+) -> Result<(), DecompressionError> {
+    stop.check()?;
+    let n = output.len();
+    for (k, &(start, end)) in spans.iter().enumerate() {
+        let bits = if n > k { 1 + (n - 1 - k) / LANES } else { 0 };
+        let expected_bytes = bits.div_ceil(8);
+        if end - start != expected_bytes {
+            return Err(BAD);
+        }
+        if expected_bytes != 0 {
+            if payload[start..end - 1].iter().any(|&b| b != 0) {
+                return Err(BAD);
+            }
+            let rem = bits & 7;
+            let mask = if rem == 0 { 0xff } else { (1u8 << rem) - 1 };
+            if payload[end - 1] & mask != 0 {
+                return Err(BAD);
+            }
+        }
+    }
+    output.fill(sym);
+    Ok(())
 }
 
 pub(crate) fn decode(
     input: &[u8],
     output: &mut [u8],
     workspace: &mut Workspace,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     let (lengths, input) = lengths(input)?;
     let singleton = build(workspace, &lengths)?;
-    let table = &*workspace.table;
 
     // huffman_decoder.h:282-353. The size fields are outside the bit strings.
     let payload_size = input.len().checked_sub(SIZE_BYTES).ok_or(BAD)?;
@@ -1282,6 +1354,11 @@ pub(crate) fn decode(
         at = end;
     }
     spans[LANES - 1] = (at, payload.len());
+    if let Some(sym) = singleton {
+        return decode_singleton(sym, payload, &spans, output, stop);
+    }
+
+    let table = &*workspace.table;
     let mut lanes = core::array::from_fn(|k| {
         let (start, end) = spans[k];
         Lane::new(input, start, end)
@@ -1308,23 +1385,13 @@ pub(crate) fn decode(
         }
         let batch_bytes = round_limit * ROUND;
         let split = remaining.len().checked_sub(batch_bytes).ok_or(BAD)?;
-        let completed = if singleton {
-            decode_batch::<true>(
-                table,
-                input,
-                &mut lanes,
-                &mut remaining[split..],
-                round_limit,
-            )?
-        } else {
-            decode_batch::<false>(
-                table,
-                input,
-                &mut lanes,
-                &mut remaining[split..],
-                round_limit,
-            )?
-        };
+        let completed = decode_batch(
+            table,
+            input,
+            &mut lanes,
+            &mut remaining[split..],
+            round_limit,
+        )?;
         if completed == 0 {
             break;
         }
@@ -1347,7 +1414,7 @@ pub(crate) fn decode(
         else {
             return Err(BAD);
         };
-        if (singleton && width == 0) || width > available {
+        if width > available {
             return Err(BAD);
         }
         *dst = value;

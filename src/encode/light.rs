@@ -357,110 +357,114 @@ macro_rules! light_blitz_body {
         let mut cand_pos = 0usize;
         let mut cand_len = 0usize;
         let mut cand_lst = 0usize;
-        let mut next_stop = 8192usize;
 
         if match_end_limit >= MAX_MATCH_LEN {
             let probe_src = &$input[..match_end_limit];
             let probe_last = match_end_limit - MAX_MATCH_LEN;
             while pos <= probe_last {
-                if pos >= next_stop {
+                if pos >= 8192 {
                     $stop.check()?;
-                    next_stop = pos + 8192;
                 }
-                const BATCH: usize = 8;
-                while pos >= hpos + HASHTAB_LAG + BATCH {
-                    if let Some(chunk) = $input.get(hpos..).and_then(|s| s.first_chunk::<16>()) {
-                        let mut i = 0usize;
-                        while i < BATCH {
-                            let v = load_u64_chunk(chunk, i);
-                            hashtab[hash6(v)] = (hpos + i) as u16;
-                            i += 1;
-                        }
-                    } else {
-                        for i in 0..BATCH {
-                            let hp = hpos + i;
-                            hashtab[hash6(load_u64($input, hp))] = hp as u16;
-                        }
-                    }
-                    hpos += BATCH;
-                }
-
-                let mut lst = 0usize;
-                let mut match_len = 0usize;
-                if pos > HASHTAB_LAG
-                    && let Some(a) = probe_src
-                        .get(pos..pos + MAX_MATCH_LEN)
-                        .and_then(|s| s.first_chunk::<32>())
-                {
-                    let val8 = u64::from_le_bytes([a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]]);
-                    let val4 = val8 as u32;
-                    let d = (pos as u16)
-                        .wrapping_sub(hashtab[hash6(val8)])
-                        .wrapping_sub((HASHTAB_LAG + 1) as u16)
-                        as usize;
-                    let ilst = pos - MAX_MATCH_LEN - 1 - d;
-                    if let Some(b) = probe_src.get(ilst..).and_then(|s| s.first_chunk::<32>())
-                        && u32::from_le_bytes([b[0], b[1], b[2], b[3]]) == val4
-                    {
-                        lst = ilst;
-                        match_len = $lcp32(a, b);
-                    }
-                }
-
-                let pos_safe_bound = pos;
-                let mut accept = match_len >= ACCEPT_LEN;
-                let pend = pos - lit;
-                let fire = pend + PROBE_STEP > FIRE_AT;
-
-                if !accept {
-                    if fire {
-                        if cand_len != 0
-                            && (match_len < MIN_MATCH_LEN || cand_pos + cand_len >= pos + match_len)
+                let stop_at = pos.saturating_add(8192).min(probe_last);
+                while pos <= stop_at {
+                    const BATCH: usize = 8;
+                    while pos >= hpos + HASHTAB_LAG + BATCH {
+                        if let Some(chunk) = $input.get(hpos..).and_then(|s| s.first_chunk::<16>())
                         {
-                            pos = cand_pos;
-                            lst = cand_lst;
-                            match_len = cand_len;
+                            let mut i = 0usize;
+                            while i < BATCH {
+                                let v = load_u64_chunk(chunk, i);
+                                hashtab[hash6(v)] = (hpos + i) as u16;
+                                i += 1;
+                            }
+                        } else {
+                            for i in 0..BATCH {
+                                let hp = hpos + i;
+                                hashtab[hash6(load_u64($input, hp))] = hp as u16;
+                            }
                         }
-                        accept = match_len >= MIN_MATCH_LEN;
-                    } else if match_len >= MIN_MATCH_LEN
-                        && (cand_len == 0 || pos + match_len >= cand_pos + cand_len)
-                    {
-                        cand_pos = pos;
-                        cand_len = match_len;
-                        cand_lst = lst;
+                        hpos += BATCH;
                     }
-                }
 
-                if accept {
-                    while pos > lit
-                        && lst > 0
-                        && match_len < MAX_MATCH_LEN
-                        && $input[pos - 1] == $input[lst - 1]
+                    let mut lst = 0usize;
+                    let mut match_len = 0usize;
+                    if pos > HASHTAB_LAG
+                        && let Some(a) = probe_src
+                            .get(pos..pos + MAX_MATCH_LEN)
+                            .and_then(|s| s.first_chunk::<32>())
                     {
-                        pos -= 1;
-                        lst -= 1;
-                        match_len += 1;
+                        let val8 =
+                            u64::from_le_bytes([a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]]);
+                        let val4 = val8 as u32;
+                        let d = (pos as u16)
+                            .wrapping_sub(hashtab[hash6(val8)])
+                            .wrapping_sub((HASHTAB_LAG + 1) as u16)
+                            as usize;
+                        let ilst = pos - MAX_MATCH_LEN - 1 - d;
+                        if let Some(b) = probe_src.get(ilst..).and_then(|s| s.first_chunk::<32>())
+                            && u32::from_le_bytes([b[0], b[1], b[2], b[3]]) == val4
+                        {
+                            lst = ilst;
+                            match_len = $lcp32(a, b);
+                        }
                     }
-                    emit_direct(
-                        $dst,
-                        &mut dlpos,
-                        &mut drpos,
-                        $input,
-                        lit,
-                        pos,
-                        match_len,
-                        pos - lst,
-                    )?;
-                    pos += match_len;
-                    lit = pos;
-                    if pos < pos_safe_bound {
-                        pos = pos_safe_bound;
+
+                    let pos_safe_bound = pos;
+                    let mut accept = match_len >= ACCEPT_LEN;
+                    let pend = pos - lit;
+                    let fire = pend + PROBE_STEP > FIRE_AT;
+
+                    if !accept {
+                        if fire {
+                            if cand_len != 0
+                                && (match_len < MIN_MATCH_LEN
+                                    || cand_pos + cand_len >= pos + match_len)
+                            {
+                                pos = cand_pos;
+                                lst = cand_lst;
+                                match_len = cand_len;
+                            }
+                            accept = match_len >= MIN_MATCH_LEN;
+                        } else if match_len >= MIN_MATCH_LEN
+                            && (cand_len == 0 || pos + match_len >= cand_pos + cand_len)
+                        {
+                            cand_pos = pos;
+                            cand_len = match_len;
+                            cand_lst = lst;
+                        }
                     }
-                    cand_len = 0;
-                    miss_run = 0;
-                } else {
-                    pos += PROBE_STEP + (miss_run >> SKIP_SHIFT);
-                    miss_run += 1;
+
+                    if accept {
+                        while pos > lit
+                            && lst > 0
+                            && match_len < MAX_MATCH_LEN
+                            && $input[pos - 1] == $input[lst - 1]
+                        {
+                            pos -= 1;
+                            lst -= 1;
+                            match_len += 1;
+                        }
+                        emit_direct(
+                            $dst,
+                            &mut dlpos,
+                            &mut drpos,
+                            $input,
+                            lit,
+                            pos,
+                            match_len,
+                            pos - lst,
+                        )?;
+                        pos += match_len;
+                        lit = pos;
+                        if pos < pos_safe_bound {
+                            pos = pos_safe_bound;
+                        }
+                        cand_len = 0;
+                        miss_run = 0;
+                    } else {
+                        pos += PROBE_STEP + (miss_run >> SKIP_SHIFT);
+                        miss_run += 1;
+                    }
                 }
             }
         }
@@ -468,19 +472,8 @@ macro_rules! light_blitz_body {
     }};
 }
 
-#[cfg(feature = "avx512")]
-#[attune(wrap, cfg(avx512), inline(never))]
-fn blitz_v4_t(
-    _t: X64V4Token,
-    input: &[u8],
-    dst: &mut [u8],
-    state: &mut State,
-    stop: &impl Stop,
-) -> Result<usize, CompressionError> {
-    use crate::encode::simd_ops::lcp32_v4;
-    light_blitz_body!(input, dst, state, stop, lcp32_v4)
-}
-
+// Note: AVX-512 (`blitz_v4_t`) is omitted — paired benchmarks on Zen 4 show
+// <1% difference vs AVX2 across binary/text and a ~1% regression on image data.
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
 fn blitz_v3_t(
@@ -488,7 +481,7 @@ fn blitz_v3_t(
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     use crate::encode::simd_ops::lcp32_v3;
     light_blitz_body!(input, dst, state, stop, lcp32_v3)
@@ -501,7 +494,7 @@ fn blitz_neon_t(
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     use crate::encode::simd_ops::lcp32_neon;
     light_blitz_body!(input, dst, state, stop, lcp32_neon)
@@ -513,7 +506,7 @@ fn blitz_scalar_t(
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     light_blitz_body!(input, dst, state, stop, lcp32_scalar)
 }
@@ -522,7 +515,7 @@ pub(crate) fn encode_blitz(
     input: &[u8],
     output: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     stop.check()?;
     if input.len() <= LIGHT_SMALL_LIM {
@@ -531,10 +524,7 @@ pub(crate) fn encode_blitz(
     run_direct_or_scratch(input, output, state, |inp, dst, st| {
         #[cfg(feature = "simd")]
         {
-            attuned!(
-                blitz(inp, dst, st, stop),
-                [_v4(cfg(avx512)), _v3, _neon, _scalar]
-            )
+            attuned!(blitz(inp, dst, st, stop), [_v3, _neon, _scalar])
         }
         #[cfg(not(feature = "simd"))]
         {
@@ -579,88 +569,73 @@ macro_rules! light_swift_body {
         let mut cand_lst = 0usize;
         let mut regime = 0i64;
         let mut rep_dis = 0usize;
-        let mut next_stop = 8192usize;
 
         if match_end_limit >= MAX_MATCH_LEN {
             let probe_src = &$input[..match_end_limit];
             let probe_last = match_end_limit - MAX_MATCH_LEN;
             while pos <= probe_last {
-                if pos >= next_stop {
+                if pos >= 8192 {
                     $stop.check()?;
-                    next_stop = pos + 8192;
                 }
-                const BATCH: usize = 8;
-                while pos >= hpos + HASHTAB_LAG + BATCH {
-                    if let Some(chunk) = $input.get(hpos..).and_then(|s| s.first_chunk::<16>()) {
-                        let mut i = 0usize;
-                        while i < BATCH {
-                            let v0 = load_u64_chunk(chunk, i);
-                            let v1 = load_u64_chunk(chunk, i + 1);
-                            let hp0 = hpos + i;
-                            hashtab6[hash6(v0)] = hp0 as u16;
-                            hashtab4[hash4(v0 as u32)] = hp0 as u16;
-                            hashtab6[hash6(v1)] = (hp0 + 1) as u16;
-                            i += 2;
-                        }
-                    } else {
-                        for i in 0..BATCH {
-                            let hp = hpos + i;
-                            hashtab6[hash6(load_u64($input, hp))] = hp as u16;
-                            if (hp & 1) == 0 {
-                                hashtab4[hash4(load_u32($input, hp))] = hp as u16;
-                            }
-                        }
-                    }
-                    hpos += BATCH;
-                }
-
-                let mut lst = 0usize;
-                let mut match_len = 0usize;
-
-                if pos > HASHTAB_LAG
-                    && let Some(a) = probe_src
-                        .get(pos..pos + MAX_MATCH_LEN)
-                        .and_then(|s| s.first_chunk::<32>())
-                {
-                    let mut rep_hit = false;
-                    if rep_dis != 0
-                        && let Some(b) = $input
-                            .get(pos - rep_dis..)
-                            .and_then(|s| s.first_chunk::<32>())
-                        && $lcp32(a, b) == MAX_MATCH_LEN
-                    {
-                        lst = pos - rep_dis;
-                        match_len = MAX_MATCH_LEN;
-                        rep_hit = true;
-                    }
-
-                    if !rep_hit {
-                        let val8 =
-                            u64::from_le_bytes([a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]]);
-                        let val4 = val8 as u32;
-                        let d = (pos as u16)
-                            .wrapping_sub(hashtab6[hash6(val8)])
-                            .wrapping_sub((HASHTAB_LAG + 1) as u16)
-                            as usize;
-                        let mut ilst = pos - MAX_MATCH_LEN - 1 - d;
-                        let mut hit = false;
-                        if let Some(b) = probe_src
-                            .get(ilst..ilst + MAX_MATCH_LEN)
-                            .and_then(|s| s.first_chunk::<32>())
+                let stop_at = pos.saturating_add(8192).min(probe_last);
+                while pos <= stop_at {
+                    const BATCH: usize = 8;
+                    while pos >= hpos + HASHTAB_LAG + BATCH {
+                        if let Some(chunk) = $input.get(hpos..).and_then(|s| s.first_chunk::<16>())
                         {
-                            hit = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) == val4;
-                            if hit {
-                                lst = ilst;
-                                match_len = $lcp32(a, b);
+                            let mut i = 0usize;
+                            while i < BATCH {
+                                let v0 = load_u64_chunk(chunk, i);
+                                let v1 = load_u64_chunk(chunk, i + 1);
+                                let hp0 = hpos + i;
+                                hashtab6[hash6(v0)] = hp0 as u16;
+                                hashtab4[hash4(v0 as u32)] = hp0 as u16;
+                                hashtab6[hash6(v1)] = (hp0 + 1) as u16;
+                                i += 2;
+                            }
+                        } else {
+                            for i in 0..BATCH {
+                                let hp = hpos + i;
+                                hashtab6[hash6(load_u64($input, hp))] = hp as u16;
+                                if (hp & 1) == 0 {
+                                    hashtab4[hash4(load_u32($input, hp))] = hp as u16;
+                                }
                             }
                         }
+                        hpos += BATCH;
+                    }
 
-                        if !hit && cand_len == 0 {
-                            let d4 = (pos as u16)
-                                .wrapping_sub(hashtab4[hash4(val4)])
+                    let mut lst = 0usize;
+                    let mut match_len = 0usize;
+
+                    if pos > HASHTAB_LAG
+                        && let Some(a) = probe_src
+                            .get(pos..pos + MAX_MATCH_LEN)
+                            .and_then(|s| s.first_chunk::<32>())
+                    {
+                        let mut rep_hit = false;
+                        if rep_dis != 0
+                            && let Some(b) = $input
+                                .get(pos - rep_dis..)
+                                .and_then(|s| s.first_chunk::<32>())
+                            && $lcp32(a, b) == MAX_MATCH_LEN
+                        {
+                            lst = pos - rep_dis;
+                            match_len = MAX_MATCH_LEN;
+                            rep_hit = true;
+                        }
+
+                        if !rep_hit {
+                            let val8 = u64::from_le_bytes([
+                                a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+                            ]);
+                            let val4 = val8 as u32;
+                            let d = (pos as u16)
+                                .wrapping_sub(hashtab6[hash6(val8)])
                                 .wrapping_sub((HASHTAB_LAG + 1) as u16)
                                 as usize;
-                            ilst = pos - MAX_MATCH_LEN - 1 - d4;
+                            let mut ilst = pos - MAX_MATCH_LEN - 1 - d;
+                            let mut hit = false;
                             if let Some(b) = probe_src
                                 .get(ilst..ilst + MAX_MATCH_LEN)
                                 .and_then(|s| s.first_chunk::<32>())
@@ -671,66 +646,85 @@ macro_rules! light_swift_body {
                                     match_len = $lcp32(a, b);
                                 }
                             }
+
+                            if !hit && cand_len == 0 {
+                                let d4 = (pos as u16)
+                                    .wrapping_sub(hashtab4[hash4(val4)])
+                                    .wrapping_sub((HASHTAB_LAG + 1) as u16)
+                                    as usize;
+                                ilst = pos - MAX_MATCH_LEN - 1 - d4;
+                                if let Some(b) = probe_src
+                                    .get(ilst..ilst + MAX_MATCH_LEN)
+                                    .and_then(|s| s.first_chunk::<32>())
+                                {
+                                    hit = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) == val4;
+                                    if hit {
+                                        lst = ilst;
+                                        match_len = $lcp32(a, b);
+                                    }
+                                }
+                            }
                         }
                     }
-                }
 
-                let pos_safe_bound = pos;
-                let mut accept = match_len >= ACCEPT_LEN;
-                let pend = pos - lit;
-                let fire = if regime >= REGIME_THRESHOLD {
-                    pend >= FIRE_AT
-                } else {
-                    pend == FIRE_AT
-                };
+                    let pos_safe_bound = pos;
+                    let mut accept = match_len >= ACCEPT_LEN;
+                    let pend = pos - lit;
+                    let fire = if regime >= REGIME_THRESHOLD {
+                        pend >= FIRE_AT
+                    } else {
+                        pend == FIRE_AT
+                    };
 
-                if !accept {
-                    if fire {
-                        if cand_len != 0
-                            && (match_len < MIN_MATCH_LEN || cand_pos + cand_len >= pos + match_len)
+                    if !accept {
+                        if fire {
+                            if cand_len != 0
+                                && (match_len < MIN_MATCH_LEN
+                                    || cand_pos + cand_len >= pos + match_len)
+                            {
+                                pos = cand_pos;
+                                lst = cand_lst;
+                                match_len = cand_len;
+                            }
+                            accept = match_len >= MIN_MATCH_LEN;
+                        } else if match_len >= MIN_MATCH_LEN
+                            && (cand_len == 0 || pos + match_len >= cand_pos + cand_len)
                         {
-                            pos = cand_pos;
-                            lst = cand_lst;
-                            match_len = cand_len;
+                            cand_pos = pos;
+                            cand_len = match_len;
+                            cand_lst = lst;
                         }
-                        accept = match_len >= MIN_MATCH_LEN;
-                    } else if match_len >= MIN_MATCH_LEN
-                        && (cand_len == 0 || pos + match_len >= cand_pos + cand_len)
-                    {
-                        cand_pos = pos;
-                        cand_len = match_len;
-                        cand_lst = lst;
                     }
-                }
 
-                if accept {
-                    while pos > lit
-                        && lst > 0
-                        && match_len < MAX_MATCH_LEN
-                        && $input[pos - 1] == $input[lst - 1]
-                    {
-                        pos -= 1;
-                        lst -= 1;
-                        match_len += 1;
+                    if accept {
+                        while pos > lit
+                            && lst > 0
+                            && match_len < MAX_MATCH_LEN
+                            && $input[pos - 1] == $input[lst - 1]
+                        {
+                            pos -= 1;
+                            lst -= 1;
+                            match_len += 1;
+                        }
+                        let lit_len = pos - lit;
+                        regime += if (7..=32).contains(&lit_len) { 2 } else { -1 };
+                        regime = regime.clamp(0, REGIME_CAP);
+                        let dis = pos - lst;
+                        emit_direct(
+                            $dst, &mut dlpos, &mut drpos, $input, lit, pos, match_len, dis,
+                        )?;
+                        rep_dis = if match_len == MAX_MATCH_LEN { dis } else { 0 };
+                        pos += match_len;
+                        lit = pos;
+                        if pos < pos_safe_bound {
+                            pos = pos_safe_bound;
+                        }
+                        cand_len = 0;
+                        miss_run = 0;
+                    } else {
+                        pos += 1 + (miss_run >> SKIP_SHIFT);
+                        miss_run += 1;
                     }
-                    let lit_len = pos - lit;
-                    regime += if (7..=32).contains(&lit_len) { 2 } else { -1 };
-                    regime = regime.clamp(0, REGIME_CAP);
-                    let dis = pos - lst;
-                    emit_direct(
-                        $dst, &mut dlpos, &mut drpos, $input, lit, pos, match_len, dis,
-                    )?;
-                    rep_dis = if match_len == MAX_MATCH_LEN { dis } else { 0 };
-                    pos += match_len;
-                    lit = pos;
-                    if pos < pos_safe_bound {
-                        pos = pos_safe_bound;
-                    }
-                    cand_len = 0;
-                    miss_run = 0;
-                } else {
-                    pos += 1 + (miss_run >> SKIP_SHIFT);
-                    miss_run += 1;
                 }
             }
         }
@@ -738,19 +732,8 @@ macro_rules! light_swift_body {
     }};
 }
 
-#[cfg(feature = "avx512")]
-#[attune(wrap, cfg(avx512), inline(never))]
-fn swift_v4_t(
-    _t: X64V4Token,
-    input: &[u8],
-    dst: &mut [u8],
-    state: &mut State,
-    stop: &impl Stop,
-) -> Result<usize, CompressionError> {
-    use crate::encode::simd_ops::lcp32_v4;
-    light_swift_body!(input, dst, state, stop, lcp32_v4)
-}
-
+// Note: AVX-512 (`swift_v4_t`) is omitted — paired benchmarks on Zen 4 show
+// <0.7% difference vs AVX2 across binary, text, and image workloads.
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
 fn swift_v3_t(
@@ -758,7 +741,7 @@ fn swift_v3_t(
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     use crate::encode::simd_ops::lcp32_v3;
     light_swift_body!(input, dst, state, stop, lcp32_v3)
@@ -771,7 +754,7 @@ fn swift_neon_t(
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     use crate::encode::simd_ops::lcp32_neon;
     light_swift_body!(input, dst, state, stop, lcp32_neon)
@@ -783,7 +766,7 @@ fn swift_scalar_t(
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     light_swift_body!(input, dst, state, stop, lcp32_scalar)
 }
@@ -792,7 +775,7 @@ pub(crate) fn encode_swift(
     input: &[u8],
     output: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     stop.check()?;
     if input.len() <= LIGHT_SMALL_LIM {
@@ -801,10 +784,7 @@ pub(crate) fn encode_swift(
     run_direct_or_scratch(input, output, state, |inp, dst, st| {
         #[cfg(feature = "simd")]
         {
-            attuned!(
-                swift(inp, dst, st, stop),
-                [_v4(cfg(avx512)), _v3, _neon, _scalar]
-            )
+            attuned!(swift(inp, dst, st, stop), [_v3, _neon, _scalar])
         }
         #[cfg(not(feature = "simd"))]
         {
@@ -1029,7 +1009,7 @@ fn loose_v4_t(
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     use crate::encode::simd_ops::{lcp32_v4, submask16_v4};
     light_loose_body!(input, dst, state, stop, lcp32_v4, submask16_v4)
@@ -1042,7 +1022,7 @@ fn loose_v3_t(
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     use crate::encode::simd_ops::{lcp32_v3, submask16_v3};
     light_loose_body!(input, dst, state, stop, lcp32_v3, submask16_v3)
@@ -1055,7 +1035,7 @@ fn loose_neon_t(
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     use crate::encode::simd_ops::{lcp32_neon, submask16_neon};
     light_loose_body!(input, dst, state, stop, lcp32_neon, submask16_neon)
@@ -1067,7 +1047,7 @@ fn loose_scalar_t(
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     light_loose_body!(input, dst, state, stop, lcp32_scalar, submask16_scalar)
 }
@@ -1076,7 +1056,7 @@ pub(crate) fn encode_loose(
     input: &[u8],
     output: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     stop.check()?;
     if input.len() <= LIGHT_SMALL_LIM {
@@ -1308,7 +1288,7 @@ fn keen_v4_t(
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     use crate::encode::simd_ops::lcp32_v4;
     light_keen_body!(input, dst, state, stop, lcp32_v4)
@@ -1321,7 +1301,7 @@ fn keen_v3_t(
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     use crate::encode::simd_ops::lcp32_v3;
     light_keen_body!(input, dst, state, stop, lcp32_v3)
@@ -1334,7 +1314,7 @@ fn keen_neon_t(
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     use crate::encode::simd_ops::lcp32_neon;
     light_keen_body!(input, dst, state, stop, lcp32_neon)
@@ -1346,7 +1326,7 @@ fn keen_scalar_t(
     input: &[u8],
     dst: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     light_keen_body!(input, dst, state, stop, lcp32_scalar)
 }
@@ -1355,7 +1335,7 @@ pub(crate) fn encode_keen(
     input: &[u8],
     output: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     stop.check()?;
     if input.len() <= LIGHT_SMALL_LIM {
@@ -1589,25 +1569,15 @@ macro_rules! light_optimal_body {
     }};
 }
 
-#[cfg(feature = "avx512")]
-#[attune(wrap, cfg(avx512), inline(never))]
-fn optimal_v4_t(
-    _t: X64V4Token,
-    input: &[u8],
-    state: &mut State,
-    stop: &impl Stop,
-) -> Result<usize, CompressionError> {
-    use crate::encode::simd_ops::{lcp_long_v4, liveset_word64_v4};
-    light_optimal_body!(input, state, stop, lcp_long_v4, liveset_word64_v4)
-}
-
+// Note: AVX-512 (`optimal_v4_t`) is omitted — SAIS + scalar DP dominates and
+// paired Zen 4 benchmarks regress +1.7% to +8.3% vs AVX2.
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
 fn optimal_v3_t(
     _t: X64V3Token,
     input: &[u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     use crate::encode::simd_ops::{lcp_long_v3, liveset_word64_v3};
     light_optimal_body!(input, state, stop, lcp_long_v3, liveset_word64_v3)
@@ -1619,7 +1589,7 @@ fn optimal_neon_t(
     _t: NeonToken,
     input: &[u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     use crate::encode::simd_ops::{lcp_long_neon, liveset_word64_neon};
     light_optimal_body!(input, state, stop, lcp_long_neon, liveset_word64_neon)
@@ -1630,7 +1600,7 @@ fn optimal_scalar_t(
     #[cfg(feature = "simd")] _token: ScalarToken,
     input: &[u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     light_optimal_body!(input, state, stop, lcp_long_scalar, liveset_word64_scalar)
 }
@@ -1639,7 +1609,7 @@ pub(crate) fn encode_optimal(
     input: &[u8],
     output: &mut [u8],
     state: &mut State,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     stop.check()?;
     if input.len() <= LIGHT_SMALL_LIM {
@@ -1648,10 +1618,7 @@ pub(crate) fn encode_optimal(
     let lit = {
         #[cfg(feature = "simd")]
         {
-            attuned!(
-                optimal(input, state, stop),
-                [_v4(cfg(avx512)), _v3, _neon, _scalar]
-            )?
+            attuned!(optimal(input, state, stop), [_v3, _neon, _scalar])?
         }
         #[cfg(not(feature = "simd"))]
         {

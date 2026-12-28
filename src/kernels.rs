@@ -19,7 +19,7 @@ const BAD: DecompressionError = DecompressionError::BadData;
 fn for_each_flag(
     flags: &[u8],
     count: usize,
-    stop: &impl Stop,
+    stop: &dyn Stop,
     mut emit: impl FnMut(usize, u32),
 ) -> Result<(), DecompressionError> {
     for chunk in (0..count).step_by(4096) {
@@ -1949,7 +1949,7 @@ fn advance_into_wasm(
 fn merge_offsets_scalar(
     [low1, low2, high2, low3, mid3, high3, f1, f2]: [&[u8]; 8],
     offsets: &mut [u32],
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     let count1 = low1.len();
     let count2 = low2.len();
@@ -2091,38 +2091,16 @@ fn merge_offsets(
     Ok(())
 }
 
-#[cfg(feature = "avx512")]
-#[attune(wrap, cfg(avx512), import_intrinsics)]
-fn count_new_commands_v4_t(
-    _t: X64V4Token,
-    commands: &[u8],
-    stop: &impl Stop,
-) -> Result<usize, DecompressionError> {
-    let threshold = _mm512_set1_epi8(codebook::FIRST_NEW as i8);
-    let mut count = 0usize;
-    for chunk in commands.chunks(4096) {
-        stop.check()?;
-        let (vecs, tail) = chunk.as_chunks::<64>();
-        for bytes in vecs {
-            let mask = _mm512_cmpge_epu8_mask(_mm512_loadu_si512(bytes), threshold);
-            count += mask.count_ones() as usize;
-        }
-        count += tail
-            .iter()
-            .filter(|&&code| code >= codebook::FIRST_NEW)
-            .count();
-    }
-    Ok(count)
-}
-
 // Count kind-N command bytes. Each 4 KiB chunk contains at most 128 vectors,
 // so subtracting comparison masks in a byte accumulator cannot overflow.
+// Note: AVX-512 (`count_new_commands_v4_t`) is omitted — paired Zen 4
+// benchmarks are flat/mixed (-0.8% to +1.7%) vs AVX2.
 #[cfg(feature = "simd")]
 #[attune(wrap, import_intrinsics)]
 fn count_new_commands_v3_t(
     _t: X64V3Token,
     commands: &[u8],
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, DecompressionError> {
     let sign = _mm256_set1_epi8(-128);
     let threshold = _mm256_set1_epi8((codebook::FIRST_NEW - 128) as i8 - 1);
@@ -2154,7 +2132,7 @@ fn count_new_commands_v3_t(
 fn count_new_commands_neon_t(
     _t: NeonToken,
     commands: &[u8],
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, DecompressionError> {
     let threshold = vdupq_n_u8(codebook::FIRST_NEW);
     let mut count = 0usize;
@@ -2180,7 +2158,7 @@ fn count_new_commands_neon_t(
 fn count_new_commands_wasm128_t(
     _t: Wasm128Token,
     commands: &[u8],
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, DecompressionError> {
     let threshold = u8x16_splat(codebook::FIRST_NEW);
     let mut count = 0usize;
@@ -2210,14 +2188,14 @@ fn count_new_commands_wasm128_t(
 fn count_new_commands_scalar_t(
     _: ScalarToken,
     commands: &[u8],
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, DecompressionError> {
     count_new_commands_scalar(commands, stop)
 }
 
 fn count_new_commands_scalar(
     commands: &[u8],
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, DecompressionError> {
     let mut count = 0;
     for chunk in commands.chunks(4096) {
@@ -2232,13 +2210,13 @@ fn count_new_commands_scalar(
 
 pub(crate) fn count_new_commands(
     commands: &[u8],
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, DecompressionError> {
     #[cfg(feature = "simd")]
     {
         attuned!(
             count_new_commands(commands, stop),
-            [_v4(cfg(avx512)), _v3, _neon, _wasm128, _scalar]
+            [_v3, _neon, _wasm128, _scalar]
         )
     }
     #[cfg(not(feature = "simd"))]
@@ -2834,7 +2812,7 @@ fn run_commands_scalar<const SUB: bool>(
     at: usize,
     end: usize,
     repeat: &mut usize,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     let (out, mut at, end) = command_window(out, at, end);
     let mut literals = literals;
@@ -2923,7 +2901,7 @@ fn merge_and_run_scalar<const SUB: bool, const BATCH_CAP: usize>(
     end: usize,
     repeat: &mut usize,
     ws: &mut Workspace,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     const {
         assert!(BATCH_CAP >= 1 && BATCH_CAP + 8 <= OFF_CAP);
@@ -3589,7 +3567,7 @@ fn merge_and_run_v3<const SUB: bool, const BATCH_CAP: usize>(
     end: usize,
     repeat: &mut usize,
     ws: &mut Workspace,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     const {
         assert!(BATCH_CAP >= 1 && BATCH_CAP + 8 <= OFF_CAP);
@@ -3878,7 +3856,7 @@ fn merge_and_run_neon<const SUB: bool, const BATCH_CAP: usize>(
     end: usize,
     repeat: &mut usize,
     ws: &mut Workspace,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     const {
         assert!(BATCH_CAP >= 1 && BATCH_CAP + 8 <= OFF_CAP);
@@ -4386,7 +4364,7 @@ fn merge_and_run_wasm<const SUB: bool, const BATCH_CAP: usize>(
     end: usize,
     repeat: &mut usize,
     ws: &mut Workspace,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     const {
         assert!(BATCH_CAP >= 1 && BATCH_CAP + 8 <= OFF_CAP);
@@ -4594,7 +4572,7 @@ pub(crate) fn merge_and_run_commands<const SUB: bool>(
     end: usize,
     repeat: &mut usize,
     ws: &mut Workspace,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
     if let Some(t) = X64V3Token::summon() {

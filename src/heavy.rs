@@ -1325,7 +1325,7 @@ fn load_u24(buf: &[u8], at: usize) -> Option<usize> {
 fn decode_impl<const SMALL_BOOK: bool>(
     src: &[u8],
     dst: &mut [u8],
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "simd"))]
     let v3 = X64V3Token::summon();
@@ -1527,7 +1527,7 @@ pub(crate) fn decode(
     src: &[u8],
     dst: &mut [u8],
     use_small_book: bool,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     if dst.len() <= HEAVY_SMALL_LIM {
         let payload = src.get(HEADER_SIZE..).ok_or(BAD)?;

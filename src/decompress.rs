@@ -258,11 +258,21 @@ impl Decompressor {
     ///   corrupt, or contains trailing bytes beyond the stream.
     /// - Writes strictly within `output[..outcome.output_written]` and leaves
     ///   trailing bytes in `output` untouched.
+    #[inline]
     pub fn decompress(
         &mut self,
         input: &[u8],
         output: &mut [u8],
         stop: impl Stop,
+    ) -> Result<DecompressOutcome, DecompressionError> {
+        self.decompress_dyn(input, output, &stop)
+    }
+
+    fn decompress_dyn(
+        &mut self,
+        input: &[u8],
+        output: &mut [u8],
+        stop: &dyn Stop,
     ) -> Result<DecompressOutcome, DecompressionError> {
         let header = supported_header(input)?;
         stop.check()?;
@@ -281,14 +291,14 @@ impl Decompressor {
 
         let dst = &mut output[..out_len];
         match header.format() {
-            StreamFormat::Light => crate::light::decode(input, dst, &stop)?,
+            StreamFormat::Light => crate::light::decode(input, dst, stop)?,
             StreamFormat::Heavy => {
-                crate::heavy::decode(input, dst, header.raw_tag() == HEAVY_TAG_S, &stop)?
+                crate::heavy::decode(input, dst, header.raw_tag() == HEAVY_TAG_S, stop)?
             }
             StreamFormat::Entropy => {
                 #[cfg(feature = "decode-entropy")]
                 {
-                    decode_entropy(input, dst, &mut self.scratch, &stop)?;
+                    decode_entropy(input, dst, &mut self.scratch, stop)?;
                 }
                 #[cfg(not(feature = "decode-entropy"))]
                 {
@@ -313,10 +323,20 @@ impl Decompressor {
     /// For zero-allocation steady-state Light/Heavy decoding, prefer
     /// [`Self::decompress`] into a caller-reused buffer.
     #[cfg(feature = "alloc")]
+    #[inline]
     pub fn decompress_to_vec(
         &mut self,
         input: &[u8],
         stop: impl Stop,
+    ) -> Result<Vec<u8>, DecompressionError> {
+        self.decompress_to_vec_dyn(input, &stop)
+    }
+
+    #[cfg(feature = "alloc")]
+    fn decompress_to_vec_dyn(
+        &mut self,
+        input: &[u8],
+        stop: &dyn Stop,
     ) -> Result<Vec<u8>, DecompressionError> {
         let header = supported_header(input)?;
         stop.check()?;
@@ -330,7 +350,7 @@ impl Decompressor {
             usize::try_from(declared).map_err(|_| DecompressionError::AllocationFailed)?;
         let mut out = bytemuck::allocation::try_zeroed_vec::<u8>(out_len)
             .map_err(|_| DecompressionError::AllocationFailed)?;
-        let outcome = self.decompress(input, &mut out, stop)?;
+        let outcome = self.decompress_dyn(input, &mut out, stop)?;
         out.truncate(outcome.output_written);
         Ok(out)
     }
@@ -349,7 +369,7 @@ fn coded_block(
     mode: u8,
     repeat: &mut usize,
     scratch: &mut Scratch,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     let len = end - start;
     let cmd = input.u24()?;
@@ -622,7 +642,7 @@ fn decode_entropy(
     frame: &[u8],
     out: &mut [u8],
     scratch: &mut Scratch,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), DecompressionError> {
     if out.len() <= SMALL {
         let mut input = ByteReader::new(&frame[8..]);

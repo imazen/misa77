@@ -3,7 +3,7 @@
 //!   2-byte/3-byte direct tables, side-walk, replacement ring, and carry past 128 bytes
 //! - Per-cell DELTA `StrideProposer` evaluating strides `[1, 2, 3, 4, 6, 8, 12, 16, 24, 32]`
 //! - Dual-form (plain vs DELTA) 1-path first parse -> 3-path second parse using
-//!   16-lane AVX-512 (`relax_opt_v4`) / 8-lane AVX2 (`relax_opt_v3`) / scalar DP
+//!   8-lane AVX2 (`relax_opt_v3`) / scalar DP
 //!
 //! Algorithm derived from upstream misa77 v0.9.0 (`8d437fe4`),
 //! `src/compressor_zoo/entropy_optimal_cimpl.h`.
@@ -428,7 +428,7 @@ impl TreeFinder {
         bs: usize,
         be: usize,
         out: &mut MatchLists,
-        stop: &impl Stop,
+        stop: &dyn Stop,
     ) -> Result<(), CompressionError> {
         out.clear();
         out.first.reserve(be - bs + 1);
@@ -774,7 +774,7 @@ impl StrideProposer {
         bs: usize,
         be: usize,
         out: &mut Vec<u8>,
-        stop: &impl Stop,
+        stop: &dyn Stop,
     ) -> Result<bool, CompressionError> {
         let first_cell = bs / CELL;
         let last_cell = (be - 1) / CELL;
@@ -871,6 +871,21 @@ const OPT_ALL_LENS: usize = 32;
 const OPT_MAX_ARRIVALS: usize = 3;
 const OPT_EMPTY_KEY: u32 = 0x7FFF_FFFF;
 const OPT_LANE_PAD: usize = 16; // supports 16-lane AVX-512!
+/// Per-array stagger (in `u32` elements) inside `OptimalState::dp_mem`: 80 u32s = 320 B
+/// (5 cache lines), keeping all 12 DP arrays (`key`/`rep`/`cost`/`link` × 3) at distinct
+/// low-12-bit page offsets (0..3520 step 320 mod 4096) to prevent 4K aliasing stalls.
+const OPT_DP_STAGGER: usize = 80;
+
+#[inline]
+const fn staggered_stride(min_len: usize, stagger: usize) -> usize {
+    let base = (min_len + 15) & !15;
+    let rem = base & 1023;
+    if rem <= stagger {
+        base + (stagger - rem)
+    } else {
+        base + (1024 - rem) + stagger
+    }
+}
 const OPT_LINK_LIT: u32 = 7;
 const OPT_LOCAL_HISTORY: usize = 32;
 const OPT_LOCAL_LOOKAHEAD: usize = 1024;
@@ -921,10 +936,7 @@ pub(crate) struct OptimalState {
     local_finder: TreeFinder,
     local_matches: MatchLists,
     delta_matches: MatchLists,
-    key: [Vec<u32>; OPT_MAX_ARRIVALS],
-    rep: [Vec<u32>; OPT_MAX_ARRIVALS],
-    cost: [Vec<u32>; OPT_MAX_ARRIVALS],
-    link: [Vec<u32>; OPT_MAX_ARRIVALS],
+    dp_mem: Vec<u32>,
 }
 
 impl Default for OptimalState {
@@ -944,10 +956,7 @@ impl Default for OptimalState {
             local_finder: TreeFinder::default(),
             local_matches: MatchLists::default(),
             delta_matches: MatchLists::default(),
-            key: [Vec::new(), Vec::new(), Vec::new()],
-            rep: [Vec::new(), Vec::new(), Vec::new()],
-            cost: [Vec::new(), Vec::new(), Vec::new()],
-            link: [Vec::new(), Vec::new(), Vec::new()],
+            dp_mem: Vec::new(),
         }
     }
 }
@@ -958,7 +967,7 @@ impl OptimalState {
         src: &[u8],
         bs: usize,
         be: usize,
-        stop: &impl Stop,
+        stop: &dyn Stop,
     ) -> Result<usize, CompressionError> {
         let n = src.len();
         let first_cell = bs / CELL;
@@ -1106,6 +1115,7 @@ macro_rules! opt_parse_k {
         $len:expr,
         $use_delta_matches:expr,
         $start_rep:expr,
+        $dp_stride:expr,
         $stop:expr,
         $lcp_long:path,
         $relax_opt:ident
@@ -1121,23 +1131,31 @@ macro_rules! opt_parse_k {
         };
         let prices = &$state.prices;
 
-        for j in 0..K {
-            $state.key[j][..len + 1 + OPT_LANE_PAD].fill(OPT_EMPTY_KEY);
-            $state.rep[j][..len + 1 + OPT_LANE_PAD].fill(0);
-        }
-        $state.key[0][0] = 0;
-        $state.cost[0][0] = 0;
-        $state.rep[0][0] = $start_rep;
-        $state.link[0][0] = make_link(0, OPT_LINK_LIT, 0);
+        let dp_stride: usize = $dp_stride;
+        let (k0, rest) = $state.dp_mem.split_at_mut(dp_stride);
+        let (k1, rest) = rest.split_at_mut(dp_stride);
+        let (k2, rest) = rest.split_at_mut(dp_stride);
+        let (r0, rest) = rest.split_at_mut(dp_stride);
+        let (r1, rest) = rest.split_at_mut(dp_stride);
+        let (r2, rest) = rest.split_at_mut(dp_stride);
+        let (c0, rest) = rest.split_at_mut(dp_stride);
+        let (c1, rest) = rest.split_at_mut(dp_stride);
+        let (c2, rest) = rest.split_at_mut(dp_stride);
+        let (l0, rest) = rest.split_at_mut(dp_stride);
+        let (l1, l2) = rest.split_at_mut(dp_stride);
+        let mut key_s: [&mut [u32]; 3] = [k0, k1, k2];
+        let mut rep_s: [&mut [u32]; 3] = [r0, r1, r2];
+        let mut cost_s: [&mut [u32]; 3] = [c0, c1, c2];
+        let mut link_s: [&mut [u32]; 3] = [l0, l1, l2];
 
-        let [k0, k1, k2] = &mut $state.key;
-        let [r0, r1, r2] = &mut $state.rep;
-        let [c0, c1, c2] = &mut $state.cost;
-        let [l0, l1, l2] = &mut $state.link;
-        let mut key_s: [&mut [u32]; 3] = [k0.as_mut_slice(), k1.as_mut_slice(), k2.as_mut_slice()];
-        let mut rep_s: [&mut [u32]; 3] = [r0.as_mut_slice(), r1.as_mut_slice(), r2.as_mut_slice()];
-        let mut cost_s: [&mut [u32]; 3] = [c0.as_mut_slice(), c1.as_mut_slice(), c2.as_mut_slice()];
-        let mut link_s: [&mut [u32]; 3] = [l0.as_mut_slice(), l1.as_mut_slice(), l2.as_mut_slice()];
+        for j in 0..K {
+            key_s[j][..len + 1 + OPT_LANE_PAD].fill(OPT_EMPTY_KEY);
+            rep_s[j][..len + 1 + OPT_LANE_PAD].fill(0);
+        }
+        key_s[0][0] = 0;
+        cost_s[0][0] = 0;
+        rep_s[0][0] = $start_rep;
+        link_s[0][0] = make_link(0, OPT_LINK_LIT, 0);
 
         macro_rules! offer {
             ($q:expr, $nk:expr, $nc:expr, $nr:expr, $nl:expr) => {{
@@ -1414,12 +1432,8 @@ macro_rules! entropy_optimal_body {
 
         $state.proposer.ensure_init(cap);
         let lane_size = cap + 1 + OPT_LANE_PAD;
-        for j in 0..OPT_MAX_ARRIVALS {
-            $state.key[j].resize(lane_size, OPT_EMPTY_KEY);
-            $state.rep[j].resize(lane_size, 0);
-            $state.cost[j].resize(lane_size, 0);
-            $state.link[j].resize(lane_size, 0);
-        }
+        let dp_stride = staggered_stride(lane_size, OPT_DP_STAGGER);
+        $state.dp_mem.resize(4 * OPT_MAX_ARRIVALS * dp_stride, 0);
 
         // Stream slot indices into `state.stream_store`:
         // kept[0], kept[1], first_parse[0], first_parse[1], spare
@@ -1463,70 +1477,53 @@ macro_rules! entropy_optimal_body {
 
                 // First parse of each form (K = 1)
                 for f in 0..form_cnt {
-                    let mut learn_idx = kept[usize::from(f == 1 && have_kept_delta)];
-                    let need_prior = if f == 0 { !have_kept_plain } else { !have_kept };
-                    if need_prior {
-                        $state.prices.set_prior();
-                        if f == 0 {
-                            opt_parse_k!(
-                                1, $state, s, bs, len, false, rep_dis, $stop, $lcp_long, $relax_opt
-                            );
-                            let _ = $state.stream_store[spare].emit(
-                                s,
-                                bs,
-                                &$state.tokens,
-                                &$state.prices,
-                                rep_dis,
-                            );
-                        } else {
-                            let dtext = core::mem::take(&mut $state.delta_text);
-                            opt_parse_k!(
-                                1, $state, &dtext, delta_off, len, true, rep_dis, $stop, $lcp_long,
-                                $relax_opt
-                            );
-                            let _ = $state.stream_store[spare].emit(
-                                &dtext,
-                                delta_off,
-                                &$state.tokens,
-                                &$state.prices,
-                                rep_dis,
-                            );
-                            $state.delta_text = dtext;
-                        }
-                        $state.stream_store[spare].analyse();
-                        learn_idx = spare;
-                    }
-                    $state
-                        .prices
-                        .set_from_streams(&$state.stream_store[learn_idx], false);
-                    let fp = first_parse[f];
-                    if f == 0 {
-                        opt_parse_k!(
-                            1, $state, s, bs, len, false, rep_dis, $stop, $lcp_long, $relax_opt
-                        );
-                        let _ = $state.stream_store[fp].emit(
-                            s,
-                            bs,
-                            &$state.tokens,
-                            &$state.prices,
-                            rep_dis,
-                        );
+                    let is_delta = f == 1;
+                    let dtext = if is_delta {
+                        core::mem::take(&mut $state.delta_text)
                     } else {
-                        let dtext = core::mem::take(&mut $state.delta_text);
+                        Vec::new()
+                    };
+                    let (text_ref, boff) = if is_delta {
+                        (dtext.as_slice(), delta_off)
+                    } else {
+                        (s, bs)
+                    };
+                    let mut learn_idx = kept[usize::from(is_delta && have_kept_delta)];
+                    let need_prior = if !is_delta {
+                        !have_kept_plain
+                    } else {
+                        !have_kept
+                    };
+                    let passes = if need_prior { 2usize } else { 1usize };
+                    for pass in 0..passes {
+                        let out_idx = if need_prior && pass == 0 {
+                            $state.prices.set_prior();
+                            spare
+                        } else {
+                            $state
+                                .prices
+                                .set_from_streams(&$state.stream_store[learn_idx], false);
+                            first_parse[f]
+                        };
                         opt_parse_k!(
-                            1, $state, &dtext, delta_off, len, true, rep_dis, $stop, $lcp_long,
-                            $relax_opt
+                            1, $state, text_ref, boff, len, is_delta, rep_dis, dp_stride, $stop,
+                            $lcp_long, $relax_opt
                         );
-                        let _ = $state.stream_store[fp].emit(
-                            &dtext,
-                            delta_off,
+                        let _ = $state.stream_store[out_idx].emit(
+                            text_ref,
+                            boff,
                             &$state.tokens,
                             &$state.prices,
                             rep_dis,
                         );
+                        $state.stream_store[out_idx].analyse();
+                        if need_prior && pass == 0 {
+                            learn_idx = spare;
+                        }
+                    }
+                    if is_delta {
                         $state.delta_text = dtext;
                     }
-                    $state.stream_store[fp].analyse();
                 }
 
                 // Pick winning form and run second parse (K = 3)
@@ -1543,27 +1540,31 @@ macro_rules! entropy_optimal_body {
                 $state
                     .prices
                     .set_from_streams(&$state.stream_store[first_parse[form]], true);
-                let end_rep = if form == 0 {
-                    opt_parse_k!(
-                        3, $state, s, bs, len, false, rep_dis, $stop, $lcp_long, $relax_opt
-                    );
-                    $state.stream_store[spare].emit(s, bs, &$state.tokens, &$state.prices, rep_dis)
+                let is_delta = form == 1;
+                let dtext = if is_delta {
+                    core::mem::take(&mut $state.delta_text)
                 } else {
-                    let dtext = core::mem::take(&mut $state.delta_text);
-                    opt_parse_k!(
-                        3, $state, &dtext, delta_off, len, true, rep_dis, $stop, $lcp_long,
-                        $relax_opt
-                    );
-                    let er = $state.stream_store[spare].emit(
-                        &dtext,
-                        delta_off,
-                        &$state.tokens,
-                        &$state.prices,
-                        rep_dis,
-                    );
-                    $state.delta_text = dtext;
-                    er
+                    Vec::new()
                 };
+                let (text_ref, boff) = if is_delta {
+                    (dtext.as_slice(), delta_off)
+                } else {
+                    (s, bs)
+                };
+                opt_parse_k!(
+                    3, $state, text_ref, boff, len, is_delta, rep_dis, dp_stride, $stop, $lcp_long,
+                    $relax_opt
+                );
+                let end_rep = $state.stream_store[spare].emit(
+                    text_ref,
+                    boff,
+                    &$state.tokens,
+                    &$state.prices,
+                    rep_dis,
+                );
+                if is_delta {
+                    $state.delta_text = dtext;
+                }
                 $state.stream_store[spare].analyse();
 
                 core::mem::swap(&mut spare, &mut kept[form]);
@@ -1592,19 +1593,9 @@ macro_rules! entropy_optimal_body {
     }};
 }
 
-#[cfg(feature = "avx512")]
-#[attune(wrap, cfg(avx512), inline(never))]
-fn entropy_opt_v4_t(
-    _t: X64V4Token,
-    state: &mut OptimalState,
-    src: &[u8],
-    writer: &mut OutputWriter<'_>,
-    stop: &impl Stop,
-) -> Result<(), CompressionError> {
-    use crate::encode::simd_ops::{lcp_long_v4, relax_opt_v4};
-    entropy_optimal_body!(state, src, writer, stop, lcp_long_v4, relax_opt_v4)
-}
-
+// Note: AVX-512 (`entropy_opt_v4_t`) is omitted — TreeFinder + StrideProposer
+// dominate L13 runtime, so even true 16-lane AVX-512 DP only moves end-to-end
+// speed by ~1.3%-3.3% on Zen 4 while adding ~27 KiB of code.
 #[cfg(feature = "simd")]
 #[attune(wrap, inline(never))]
 fn entropy_opt_v3_t(
@@ -1612,7 +1603,7 @@ fn entropy_opt_v3_t(
     state: &mut OptimalState,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), CompressionError> {
     use crate::encode::simd_ops::{lcp_long_v3, relax_opt_v3};
     entropy_optimal_body!(state, src, writer, stop, lcp_long_v3, relax_opt_v3)
@@ -1628,7 +1619,7 @@ fn entropy_opt_neon_t(
     state: &mut OptimalState,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), CompressionError> {
     use crate::encode::simd_ops::lcp_long_neon;
     entropy_optimal_body!(state, src, writer, stop, lcp_long_neon, relax_opt_scalar)
@@ -1640,7 +1631,7 @@ fn entropy_opt_scalar_t(
     state: &mut OptimalState,
     src: &[u8],
     writer: &mut OutputWriter<'_>,
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<(), CompressionError> {
     entropy_optimal_body!(state, src, writer, stop, lcp_long_scalar, relax_opt_scalar)
 }
@@ -1649,7 +1640,7 @@ pub(crate) fn encode_optimal(
     state: &mut OptimalState,
     input: &[u8],
     output: &mut [u8],
-    stop: &impl Stop,
+    stop: &dyn Stop,
 ) -> Result<usize, CompressionError> {
     stop.check()?;
     let header = (ENTROPY_TAG << 56) | (input.len() as u64);
@@ -1664,7 +1655,7 @@ pub(crate) fn encode_optimal(
     {
         attuned!(
             entropy_opt(state, input, &mut writer, stop),
-            [_v4(cfg(avx512)), _v3, _neon, _scalar]
+            [_v3, _neon, _scalar]
         )?;
     }
     #[cfg(not(feature = "simd"))]

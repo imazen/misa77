@@ -171,13 +171,12 @@ pub use header::{
 /// assert_eq!(restored, data);
 /// ```
 #[cfg(feature = "compress")]
+#[inline]
 pub fn compress(
     input: &[u8],
     mode: CompressionMode,
 ) -> Result<alloc::vec::Vec<u8>, CompressionError> {
-    Compressor::new()
-        .with_mode(mode)
-        .compress_to_vec(input, Unstoppable)
+    compress::compress_oneshot(input, mode)
 }
 
 /// One-shot decompression of an enabled stream format into
@@ -190,6 +189,7 @@ pub fn compress(
 /// decoder scratch. For repeated calls or zero-allocation Light/Heavy decoding,
 /// prefer reusing a [`Decompressor`].
 #[cfg(feature = "alloc")]
+#[inline]
 pub fn decompress(
     input: &[u8],
     max_output_size: usize,
