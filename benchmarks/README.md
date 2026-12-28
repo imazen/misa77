@@ -23,14 +23,15 @@ cargo run --bin render_charts -- \
   --html /tmp/misa77-charts.html
 ```
 
-## 0.2.0 release comparison
+## 0.3.0 release comparison
 
-`baseline.csv` compares the default 0.2.0 decoder with registry 0.1.3 on
-Linux x86-64 (Ryzen 9 7900X, pinned core). Each arm decoded the same 20 inputs
-at all ten encoder modes and verified every output byte. The inputs were
-12 Silesia samples and eight photo and screenshot pixel planes. Zenbench ran
-five independent processes with twelve rounds each. Resource noise prevented
-a confirmation verdict, so the snapshot records exploratory timings.
+`baseline.csv` compares default `0.3.0` against registry `0.2.0` on Linux
+x86-64 (Intel Core Ultra 7 270K Plus, pinned P-core, paired interleaved
+`zenbench` rounds) across both encode (`enc_l1`, `enc_l3`, `enc_heavy`,
+`enc_l6`, `enc_l11`, `enc_l12`, `enc_l13`, and 8 KiB one-shot `enc_l12`) and
+decode (`dec_l3`, `dec_heavy`, `dec_l6`, `dec_l11`, `dec_l12`, `dec_l13`) on a
+256 KiB mixed Rust-source + 2D image-plane payload, verifying bit-exact stream
+parity before timing.
 
 ## Saved Data (Chart-Ready)
 

@@ -530,114 +530,114 @@ pub(crate) fn encode_fast(
         let mut block_repeat = repeat_dis;
         let mut lit_start = block_start;
         let mut pos = block_start;
-        let mut next_check = block_start;
 
         while pos + 3 <= token_lim {
-            if pos >= next_check {
-                stop.check()?;
-                next_check = pos + 4096;
-            }
-            while hpos + MIN_DIS <= pos {
-                if hpos + 4 <= input.len() {
-                    let b = hash4(load_u32_le(input, hpos));
-                    let slot = &mut hash_tab[b];
-                    slot.rotate_right(1);
-                    slot[0] = hpos + 1;
+            stop.check()?;
+            let stop_at = (pos + 4096).min(token_lim);
+            while pos + 3 <= stop_at {
+                while hpos + MIN_DIS <= pos {
+                    if hpos + 4 <= input.len() {
+                        let b = hash4(load_u32_le(input, hpos));
+                        let slot = &mut hash_tab[b];
+                        slot.rotate_right(1);
+                        slot[0] = hpos + 1;
+                    }
+                    hpos += 1;
                 }
-                hpos += 1;
-            }
 
-            let avail = (token_lim - pos).min(MAX_REPEAT_MATCH);
-            let pending = pos - lit_start;
-            let mut best: Option<FastCand> = None;
+                let avail = (token_lim - pos).min(MAX_REPEAT_MATCH);
+                let pending = pos - lit_start;
+                let mut best: Option<FastCand> = None;
 
-            if let Some(rdis) = block_repeat
-                && rdis <= pos
-            {
-                let rlen = lcp_long_scalar(&input[pos - rdis..], &input[pos..], avail);
-                if rlen >= 1 {
-                    if pending == 0 && rlen >= 16 {
-                        let chunk = 1usize
-                            << (usize::BITS - 1 - rlen.min(MAX_REPEAT_MATCH).leading_zeros());
-                        let code = book.r_pow2[(chunk.trailing_zeros() - 4) as usize];
-                        let (extra_len, extra_toks) = extra_repeat_stats(rlen - chunk);
-                        let total_len = chunk + extra_len;
-                        let gain = (total_len as isize) - ((1 + extra_toks) as isize);
-                        if gain > 0 {
-                            best = Some(FastCand {
-                                ob: 0,
-                                dis: rdis,
-                                take_lit: 0,
-                                first_len: chunk,
-                                total_len,
-                                code,
-                                score: (gain << 18) + (total_len as isize),
-                            });
+                if let Some(rdis) = block_repeat
+                    && rdis <= pos
+                {
+                    let rlen = lcp_long_scalar(&input[pos - rdis..], &input[pos..], avail);
+                    if rlen >= 1 {
+                        if pending == 0 && rlen >= 16 {
+                            let chunk = 1usize
+                                << (usize::BITS - 1 - rlen.min(MAX_REPEAT_MATCH).leading_zeros());
+                            let code = book.r_pow2[(chunk.trailing_zeros() - 4) as usize];
+                            let (extra_len, extra_toks) = extra_repeat_stats(rlen - chunk);
+                            let total_len = chunk + extra_len;
+                            let gain = (total_len as isize) - ((1 + extra_toks) as isize);
+                            if gain > 0 {
+                                best = Some(FastCand {
+                                    ob: 0,
+                                    dis: rdis,
+                                    take_lit: 0,
+                                    first_len: chunk,
+                                    total_len,
+                                    code,
+                                    score: (gain << 18) + (total_len as isize),
+                                });
+                            }
+                        }
+                        if let Some(cand) = eval_match(book, MK_R, 0, rdis, rlen, pending)
+                            && best.is_none_or(|b| cand.score > b.score)
+                        {
+                            best = Some(cand);
                         }
                     }
-                    if let Some(cand) = eval_match(book, MK_R, 0, rdis, rlen, pending)
-                        && best.is_none_or(|b| cand.score > b.score)
-                    {
-                        best = Some(cand);
+                }
+
+                if pos >= MIN_DIS && avail >= 4 && pos + 4 <= input.len() {
+                    let val4 = load_u32_le(input, pos);
+                    let row = hash_tab[hash4(val4)];
+                    for entry in row {
+                        if entry == 0 {
+                            break;
+                        }
+                        let src = entry - 1;
+                        let dis = pos.saturating_sub(src);
+                        if dis < MIN_DIS || dis > max_search_dis || Some(dis) == block_repeat {
+                            continue;
+                        }
+                        if load_u32_le(input, src) != val4 {
+                            continue;
+                        }
+                        let mlen = lcp_long_scalar(&input[src..], &input[pos..], avail);
+                        let (kind_idx, ob) = if dis <= MAX_DIS_S_KIND {
+                            (MK_S, 1)
+                        } else if dis <= MAX_DIS_S {
+                            (MK_N, 2)
+                        } else {
+                            (MK_F, 3)
+                        };
+                        if let Some(cand) = eval_match(book, kind_idx, ob, dis, mlen, pending)
+                            && best.is_none_or(|b| cand.score > b.score)
+                        {
+                            best = Some(cand);
+                        }
                     }
                 }
-            }
 
-            if pos >= MIN_DIS && avail >= 4 && pos + 4 <= input.len() {
-                let val4 = load_u32_le(input, pos);
-                let row = hash_tab[hash4(val4)];
-                for entry in row {
-                    if entry == 0 {
-                        break;
-                    }
-                    let src = entry - 1;
-                    let dis = pos.saturating_sub(src);
-                    if dis < MIN_DIS || dis > max_search_dis || Some(dis) == block_repeat {
-                        continue;
-                    }
-                    if load_u32_le(input, src) != val4 {
-                        continue;
-                    }
-                    let mlen = lcp_long_scalar(&input[src..], &input[pos..], avail);
-                    let (kind_idx, ob) = if dis <= MAX_DIS_S_KIND {
-                        (MK_S, 1)
-                    } else if dis <= MAX_DIS_S {
-                        (MK_N, 2)
-                    } else {
-                        (MK_F, 3)
-                    };
-                    if let Some(cand) = eval_match(book, kind_idx, ob, dis, mlen, pending)
-                        && best.is_none_or(|b| cand.score > b.score)
-                    {
-                        best = Some(cand);
-                    }
+                let Some(cand) = best else {
+                    pos += 1;
+                    continue;
+                };
+
+                emit_lit_tokens(book, cmd, pending - cand.take_lit);
+                lit.extend_from_slice(&input[lit_start..pos]);
+                cmd.push(cand.code);
+                if cand.ob > 0 {
+                    let v = (cand.dis - MIN_DIS) as u32;
+                    let vbytes = v.to_le_bytes();
+                    off.extend_from_slice(&vbytes[..cand.ob]);
+                    block_repeat = Some(cand.dis);
                 }
+
+                let mut rem = cand.total_len - cand.first_len;
+                while rem >= 16 {
+                    let chunk =
+                        1usize << (usize::BITS - 1 - rem.min(MAX_REPEAT_MATCH).leading_zeros());
+                    cmd.push(book.r_pow2[(chunk.trailing_zeros() - 4) as usize]);
+                    rem -= chunk;
+                }
+
+                pos += cand.total_len;
+                lit_start = pos;
             }
-
-            let Some(cand) = best else {
-                pos += 1;
-                continue;
-            };
-
-            emit_lit_tokens(book, cmd, pending - cand.take_lit);
-            lit.extend_from_slice(&input[lit_start..pos]);
-            cmd.push(cand.code);
-            if cand.ob > 0 {
-                let v = (cand.dis - MIN_DIS) as u32;
-                let vbytes = v.to_le_bytes();
-                off.extend_from_slice(&vbytes[..cand.ob]);
-                block_repeat = Some(cand.dis);
-            }
-
-            let mut rem = cand.total_len - cand.first_len;
-            while rem >= 16 {
-                let chunk = 1usize << (usize::BITS - 1 - rem.min(MAX_REPEAT_MATCH).leading_zeros());
-                cmd.push(book.r_pow2[(chunk.trailing_zeros() - 4) as usize]);
-                rem -= chunk;
-            }
-
-            pos += cand.total_len;
-            lit_start = pos;
         }
 
         lit.extend_from_slice(&input[lit_start..block_end]);
