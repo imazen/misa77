@@ -54,7 +54,7 @@ alloc = ["dep:bytemuck"]
 decode-entropy = ["alloc"]
 
 ## Pure-Rust compression for Light, Heavy, and Entropy formats (`Compressor`, `CompressionMode`). Implies `alloc`.
-compress = ["alloc"]
+compress = ["alloc", "bytemuck/min_const_generics"]
 
 ## SIMD kernels via `archmage`: AVX2, NEON, and Wasm with `simd128`.
 ## Disable for scalar-only paths and zero proc-macro dependencies.

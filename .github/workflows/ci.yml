@@ -87,6 +87,32 @@ jobs:
           RUSTFLAGS="-C target-feature=+simd128" cargo check --target wasm32-unknown-unknown --no-default-features --features decode-entropy,compress,simd
           cargo check --target wasm32-unknown-unknown --features __asm-commands,forbid-unsafe
 
+  test-wasi:
+    name: Test (wasm32-wasip1 debug stack)
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: wasmtime
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Test full suite at opt-level=0 on default 1 MiB WASI stack
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
+          CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+        run: cargo test --locked --target wasm32-wasip1 --features forbid-unsafe --all-targets
+      - name: Test no_std-feature and simd128 WASI debug stack regression
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
+          CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+        run: |
+          cargo test --locked --target wasm32-wasip1 --no-default-features --features decode-entropy,compress,heavy-batched,simd,forbid-unsafe --test formats debug_wasi_roundtrips_with_caller_stack_in_use -- --exact
+          RUSTFLAGS="-C target-feature=+simd128" cargo test --locked --target wasm32-wasip1 --features heavy-windowed,forbid-unsafe --test formats debug_wasi_roundtrips_with_caller_stack_in_use -- --exact
+
   test-i686:
     name: Test (i686-unknown-linux-gnu)
     if: github.repository_owner == 'imazen'

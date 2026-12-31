@@ -160,11 +160,11 @@ impl CompressionMode {
 #[derive(Default)]
 pub struct Compressor {
     mode: CompressionMode,
-    light_state: Option<Box<light::State>>,
-    heavy_state: Option<Box<heavy::State>>,
-    entropy_fast_state: Option<Box<entropy::FastState>>,
-    entropy_mid_state: Option<Box<entropy::MidState>>,
-    entropy_opt_state: Option<Box<entropy_optimal::OptimalState>>,
+    light_state: Option<Box<[light::State; 1]>>,
+    heavy_state: Option<Box<[heavy::State; 1]>>,
+    entropy_fast_state: Option<Box<[entropy::FastState; 1]>>,
+    entropy_mid_state: Option<Box<[entropy::MidState; 1]>>,
+    entropy_opt_state: Option<Box<[entropy_optimal::OptimalState; 1]>>,
 }
 
 impl core::fmt::Debug for Compressor {
@@ -338,10 +338,10 @@ fn encode_small_raw(tag: u64, input: &[u8], output: &mut [u8]) -> Result<usize, 
 }
 
 macro_rules! mode_runner {
-    ($name:ident, $state:ty, $func:path, input_first, $small_lim:expr, $tag:expr) => {
+    ($name:ident, $state:ty, $init:expr, $func:path, input_first, $small_lim:expr, $tag:expr) => {
         #[inline(never)]
         fn $name(
-            slot: &mut Option<Box<$state>>,
+            slot: &mut Option<Box<[$state; 1]>>,
             input: &[u8],
             output: &mut [u8],
             stop: &dyn Stop,
@@ -349,14 +349,17 @@ macro_rules! mode_runner {
             if input.len() <= $small_lim {
                 return encode_small_raw($tag, input, output);
             }
-            let st = slot.get_or_insert_with(|| Box::new(<$state>::default()));
-            $func(input, output, st, stop)
+            let st = match slot {
+                Some(state) => state,
+                None => slot.insert(crate::encode::try_boxed_array($init)?),
+            };
+            $func(input, output, &mut st[0], stop)
         }
     };
-    ($name:ident, $state:ty, $func:path, state_first, $small_lim:expr, $tag:expr) => {
+    ($name:ident, $state:ty, $init:expr, $func:path, state_first, $small_lim:expr, $tag:expr) => {
         #[inline(never)]
         fn $name(
-            slot: &mut Option<Box<$state>>,
+            slot: &mut Option<Box<[$state; 1]>>,
             input: &[u8],
             output: &mut [u8],
             stop: &dyn Stop,
@@ -364,8 +367,11 @@ macro_rules! mode_runner {
             if input.len() <= $small_lim {
                 return encode_small_raw($tag, input, output);
             }
-            let st = slot.get_or_insert_with(|| Box::new(<$state>::default()));
-            $func(st, input, output, stop)
+            let st = match slot {
+                Some(state) => state,
+                None => slot.insert(crate::encode::try_boxed_array($init)?),
+            };
+            $func(&mut st[0], input, output, stop)
         }
     };
 }
@@ -373,6 +379,7 @@ macro_rules! mode_runner {
 mode_runner!(
     compress_light_fast,
     light::State,
+    || Ok(light::State::default()),
     light::encode_blitz,
     input_first,
     LIGHT_SMALL_LIM,
@@ -381,6 +388,7 @@ mode_runner!(
 mode_runner!(
     compress_light_swift,
     light::State,
+    || Ok(light::State::default()),
     light::encode_swift,
     input_first,
     LIGHT_SMALL_LIM,
@@ -389,6 +397,7 @@ mode_runner!(
 mode_runner!(
     compress_light_balanced,
     light::State,
+    || Ok(light::State::default()),
     light::encode_loose,
     input_first,
     LIGHT_SMALL_LIM,
@@ -397,6 +406,7 @@ mode_runner!(
 mode_runner!(
     compress_light_keen,
     light::State,
+    || Ok(light::State::default()),
     light::encode_keen,
     input_first,
     LIGHT_SMALL_LIM,
@@ -405,6 +415,7 @@ mode_runner!(
 mode_runner!(
     compress_light_optimal,
     light::State,
+    || Ok(light::State::default()),
     light::encode_optimal,
     input_first,
     LIGHT_SMALL_LIM,
@@ -413,6 +424,7 @@ mode_runner!(
 mode_runner!(
     compress_heavy,
     heavy::State,
+    || Ok(heavy::State::default()),
     heavy::encode_fast,
     state_first,
     HEAVY_SMALL_LIM,
@@ -421,6 +433,7 @@ mode_runner!(
 mode_runner!(
     compress_heavy_optimal,
     heavy::State,
+    || Ok(heavy::State::default()),
     heavy::encode_optimal,
     state_first,
     HEAVY_SMALL_LIM,
@@ -429,6 +442,7 @@ mode_runner!(
 mode_runner!(
     compress_entropy_fast,
     entropy::FastState,
+    entropy::FastState::try_new,
     entropy::encode_fast,
     state_first,
     SMALL,
@@ -437,6 +451,7 @@ mode_runner!(
 mode_runner!(
     compress_entropy_balanced,
     entropy::MidState,
+    entropy::MidState::try_new,
     entropy::encode_mid,
     state_first,
     SMALL,
@@ -445,6 +460,7 @@ mode_runner!(
 mode_runner!(
     compress_entropy_optimal,
     entropy_optimal::OptimalState,
+    entropy_optimal::OptimalState::try_new,
     entropy_optimal::encode_optimal,
     state_first,
     SMALL,

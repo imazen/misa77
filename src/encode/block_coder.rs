@@ -9,7 +9,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use super::huffman;
+use super::{huffman, try_boxed_array, try_zeroed_box};
 use crate::codebook;
 use crate::encode::OutputWriter;
 use crate::encode::simd_ops::log2_f64;
@@ -113,7 +113,6 @@ fn time_price(cycles: f64) -> u32 {
 /// `carry_price[cls][run][len]` stores consecutive match lengths contiguously so
 /// both L12 (`entropy_mid`) and L13 (`entropy_optimal`) can load 8- or 16-lane
 /// SIMD vectors directly with zero transpose.
-#[derive(Clone)]
 pub(crate) struct PriceTable {
     pub(crate) cmd: [u32; 256],
     pub(crate) lit: [u32; 256],
@@ -129,18 +128,25 @@ pub(crate) struct PriceTable {
     pub(crate) lit_first: [u8; RUN_TAB + 1],
     pub(crate) match_price: [u32; LEN_TAB + 1],
     pub(crate) match_first: [u8; LEN_TAB + 1],
-    pub(crate) carry_price: [[[u32; LEN_TAB + 1]; RUN_TAB + 1]; 2],
-    pub(crate) carry_cmd: [[[u8; LEN_TAB + 1]; RUN_TAB + 1]; 2],
-    pub(crate) token_cnt: [[u32; LEN_TAB + 1]; TK_CNT],
+    pub(crate) carry_price: Box<[[[u32; LEN_TAB + 1]; RUN_TAB + 1]; 2]>,
+    pub(crate) carry_cmd: Box<[[[u8; LEN_TAB + 1]; RUN_TAB + 1]; 2]>,
+    pub(crate) token_cnt: Box<[[u32; LEN_TAB + 1]; TK_CNT]>,
     pub(crate) run_extra: [u32; RUN_TAB + 1],
 }
 
+#[cfg(feature = "std")]
+static PRIOR: std::sync::OnceLock<Box<[PriceTable; 1]>> = std::sync::OnceLock::new();
+
 impl PriceTable {
-    #[inline(never)]
-    fn build_prior_box() -> Box<Self> {
-        // Zero-initialized literal lowers to a single `calloc` instead of a
-        // ~18 KiB per-field init routine; `compute_prior` populates every field.
-        let mut pt = Box::new(Self {
+    fn try_boxed_zeroed() -> Result<Box<[Self; 1]>, CompressionError> {
+        let carry_price = try_zeroed_box()?;
+        let carry_cmd = try_zeroed_box()?;
+        let token_cnt = try_zeroed_box()?;
+        let mut tables = Vec::new();
+        tables
+            .try_reserve_exact(1)
+            .map_err(|_| CompressionError::AllocationFailed)?;
+        tables.push(Self {
             cmd: [0; 256],
             lit: [0; 256],
             sub: false,
@@ -155,43 +161,76 @@ impl PriceTable {
             lit_first: [0; RUN_TAB + 1],
             match_price: [0; LEN_TAB + 1],
             match_first: [0; LEN_TAB + 1],
-            carry_price: [[[0; LEN_TAB + 1]; RUN_TAB + 1]; 2],
-            carry_cmd: [[[0; LEN_TAB + 1]; RUN_TAB + 1]; 2],
-            token_cnt: [[0; LEN_TAB + 1]; TK_CNT],
+            carry_price,
+            carry_cmd,
+            token_cnt,
             run_extra: [0; RUN_TAB + 1],
         });
-        pt.compute_prior();
-        pt
+        Box::<[Self; 1]>::try_from(tables.into_boxed_slice())
+            .map_err(|_| CompressionError::AllocationFailed)
     }
 
     #[cfg(feature = "std")]
-    fn cached_prior() -> &'static Self {
-        static PRIOR: std::sync::OnceLock<Box<PriceTable>> = std::sync::OnceLock::new();
-        PRIOR.get_or_init(Self::build_prior_box)
+    fn copy_from(&mut self, source: &Self) {
+        self.cmd.copy_from_slice(&source.cmd);
+        self.lit.copy_from_slice(&source.lit);
+        self.sub = source.sub;
+        self.o1.copy_from_slice(&source.o1);
+        self.o2.copy_from_slice(&source.o2);
+        self.o3.copy_from_slice(&source.o3);
+        self.f1 = source.f1;
+        self.f2 = source.f2;
+        self.merge = source.merge;
+        self.far = source.far;
+        self.lit_price.copy_from_slice(&source.lit_price);
+        self.lit_first.copy_from_slice(&source.lit_first);
+        self.match_price.copy_from_slice(&source.match_price);
+        self.match_first.copy_from_slice(&source.match_first);
+        self.carry_price.copy_from_slice(&*source.carry_price);
+        self.carry_cmd.copy_from_slice(&*source.carry_cmd);
+        self.token_cnt.copy_from_slice(&*source.token_cnt);
+        self.run_extra.copy_from_slice(&source.run_extra);
+    }
+
+    #[cfg(feature = "std")]
+    fn try_boxed_copy(source: &Self) -> Result<Box<[Self; 1]>, CompressionError> {
+        let mut table = Self::try_boxed_zeroed()?;
+        table[0].copy_from(source);
+        Ok(table)
+    }
+
+    fn try_build_prior() -> Result<Box<[Self; 1]>, CompressionError> {
+        let mut table = Self::try_boxed_zeroed()?;
+        table[0].compute_prior();
+        Ok(table)
     }
 
     #[inline(never)]
-    pub(crate) fn boxed_prior() -> Box<Self> {
+    pub(crate) fn try_boxed_prior() -> Result<Box<[Self; 1]>, CompressionError> {
         #[cfg(feature = "std")]
         {
-            Box::new(Self::cached_prior().clone())
+            let prior = if let Some(prior) = PRIOR.get() {
+                prior
+            } else {
+                let built = Self::try_build_prior()?;
+                PRIOR.get_or_init(|| built)
+            };
+            Self::try_boxed_copy(&prior[0])
         }
         #[cfg(not(feature = "std"))]
         {
-            Self::build_prior_box()
+            Self::try_build_prior()
         }
     }
 
     #[inline(never)]
     pub(crate) fn set_prior(&mut self) {
         #[cfg(feature = "std")]
-        {
-            self.clone_from(Self::cached_prior());
+        if let Some(prior) = PRIOR.get() {
+            self.copy_from(&prior[0]);
+            return;
         }
-        #[cfg(not(feature = "std"))]
-        {
-            self.compute_prior();
-        }
+        self.compute_prior();
     }
 
     #[inline(never)]
@@ -287,7 +326,7 @@ impl PriceTable {
         Self::flag_prices(&p.code[C_F2], p.f2.len(), &mut self.f2);
         self.merge = time_price(CYC_MERGE);
         self.far = time_price(CYC_FAR);
-        self.token_cnt = p.token_cnt;
+        self.token_cnt.copy_from_slice(&*p.token_cnt);
         self.build_splits();
         self.build_run_extra();
     }
@@ -545,14 +584,14 @@ pub(crate) struct Streams {
     pub(crate) f2: Vec<u8>,
     pub(crate) f1_bits: Vec<u8>,
     pub(crate) f2_bits: Vec<u8>,
-    pub(crate) token_cnt: [[u32; LEN_TAB + 1]; TK_CNT],
-    pub(crate) code: [StreamCode; C_CNT],
+    pub(crate) token_cnt: Box<[[u32; LEN_TAB + 1]; TK_CNT]>,
+    pub(crate) code: Box<[StreamCode; C_CNT]>,
     pub(crate) sub: bool,
 }
 
-impl Default for Streams {
-    fn default() -> Self {
-        Self {
+impl Streams {
+    pub(crate) fn try_new() -> Result<Self, CompressionError> {
+        Ok(Self {
             cmd: Vec::new(),
             lit: [Vec::new(), Vec::new()],
             o1: Vec::new(),
@@ -562,14 +601,12 @@ impl Default for Streams {
             f2: Vec::new(),
             f1_bits: Vec::new(),
             f2_bits: Vec::new(),
-            token_cnt: [[0; LEN_TAB + 1]; TK_CNT],
-            code: core::array::from_fn(|_| StreamCode::default()),
+            token_cnt: try_zeroed_box()?,
+            code: try_boxed_array(|| Ok(StreamCode::default()))?,
             sub: false,
-        }
+        })
     }
-}
 
-impl Streams {
     pub(crate) fn clear(&mut self) {
         self.cmd.clear();
         self.lit[0].clear();
@@ -584,7 +621,7 @@ impl Streams {
         self.f2.clear();
         self.f1_bits.clear();
         self.f2_bits.clear();
-        self.token_cnt = [[0; LEN_TAB + 1]; TK_CNT];
+        self.token_cnt.fill([0; LEN_TAB + 1]);
         self.sub = false;
     }
 

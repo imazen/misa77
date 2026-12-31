@@ -901,6 +901,44 @@ fn all_ten_modes_and_level_mapping_roundtrip_boundaries_small_incompressible_and
     }
 }
 
+#[cfg(all(
+    target_os = "wasi",
+    debug_assertions,
+    feature = "compress",
+    feature = "decode-entropy"
+))]
+#[test]
+fn debug_wasi_roundtrips_with_caller_stack_in_use() {
+    // Reserve half of the default 1 MiB stack for the caller so this catches
+    // large codec temporaries that would fit in an otherwise empty stack.
+    let mut caller_stack = [0u8; 512 * 1024];
+    core::hint::black_box(&mut caller_stack);
+
+    let input: Vec<u8> = (0..4096).map(|i| (i % 97 + i / 97 % 7) as u8).collect();
+    let modes = (1..=13)
+        .filter_map(CompressionMode::from_level)
+        .chain([CompressionMode::Heavy]);
+    for mode in modes {
+        let mut compressor = Compressor::new().with_mode(mode);
+        let mut decompressor = Decompressor::new();
+        let mut compressed = vec![0; compressor.bound(input.len())];
+        let mut decoded = vec![0; input.len()];
+        for _ in 0..2 {
+            let size = compressor
+                .compress(&input, &mut compressed, Unstoppable)
+                .unwrap();
+            let outcome = decompressor
+                .decompress(&compressed[..size], &mut decoded, Unstoppable)
+                .unwrap();
+            assert_eq!(outcome.input_consumed, size, "{mode:?}");
+            assert_eq!(outcome.output_written, input.len(), "{mode:?}");
+            assert_eq!(decoded, input, "{mode:?}");
+        }
+    }
+
+    core::hint::black_box(&caller_stack);
+}
+
 #[cfg(feature = "compress")]
 #[test]
 fn heavy_exercises_rle_overlap_and_both_codebooks() {

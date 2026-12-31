@@ -922,9 +922,9 @@ const fn run_of(l: u32) -> usize {
 }
 
 pub(crate) struct OptimalState {
-    prices: Box<PriceTable>,
+    prices: Box<[PriceTable; 1]>,
     tokens: Vec<Token>,
-    stream_store: [Streams; 5],
+    stream_store: Box<[Streams; 5]>,
     wbuf: Vec<u8>,
     plain_finder: TreeFinder,
     plain_matches: MatchLists,
@@ -939,12 +939,12 @@ pub(crate) struct OptimalState {
     dp_mem: Vec<u32>,
 }
 
-impl Default for OptimalState {
-    fn default() -> Self {
-        Self {
-            prices: PriceTable::boxed_prior(),
+impl OptimalState {
+    pub(crate) fn try_new() -> Result<Self, CompressionError> {
+        Ok(Self {
+            prices: PriceTable::try_boxed_prior()?,
             tokens: Vec::new(),
-            stream_store: core::array::from_fn(|_| Streams::default()),
+            stream_store: super::try_boxed_array(Streams::try_new)?,
             wbuf: Vec::new(),
             plain_finder: TreeFinder::default(),
             plain_matches: MatchLists::default(),
@@ -957,11 +957,9 @@ impl Default for OptimalState {
             local_matches: MatchLists::default(),
             delta_matches: MatchLists::default(),
             dp_mem: Vec::new(),
-        }
+        })
     }
-}
 
-impl OptimalState {
     fn build_delta_form(
         &mut self,
         src: &[u8],
@@ -1129,7 +1127,7 @@ macro_rules! opt_parse_k {
         } else {
             &$state.plain_matches
         };
-        let prices = &$state.prices;
+        let prices = &$state.prices[0];
 
         let dp_stride: usize = $dp_stride;
         let (k0, rest) = $state.dp_mem.split_at_mut(dp_stride);
@@ -1497,11 +1495,10 @@ macro_rules! entropy_optimal_body {
                     let passes = if need_prior { 2usize } else { 1usize };
                     for pass in 0..passes {
                         let out_idx = if need_prior && pass == 0 {
-                            $state.prices.set_prior();
+                            $state.prices[0].set_prior();
                             spare
                         } else {
-                            $state
-                                .prices
+                            $state.prices[0]
                                 .set_from_streams(&$state.stream_store[learn_idx], false);
                             first_parse[f]
                         };
@@ -1513,7 +1510,7 @@ macro_rules! entropy_optimal_body {
                             text_ref,
                             boff,
                             &$state.tokens,
-                            &$state.prices,
+                            &$state.prices[0],
                             rep_dis,
                         );
                         $state.stream_store[out_idx].analyse();
@@ -1537,9 +1534,7 @@ macro_rules! entropy_optimal_body {
                     0usize
                 };
 
-                $state
-                    .prices
-                    .set_from_streams(&$state.stream_store[first_parse[form]], true);
+                $state.prices[0].set_from_streams(&$state.stream_store[first_parse[form]], true);
                 let is_delta = form == 1;
                 let dtext = if is_delta {
                     core::mem::take(&mut $state.delta_text)
@@ -1559,7 +1554,7 @@ macro_rules! entropy_optimal_body {
                     text_ref,
                     boff,
                     &$state.tokens,
-                    &$state.prices,
+                    &$state.prices[0],
                     rep_dis,
                 );
                 if is_delta {

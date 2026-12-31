@@ -51,6 +51,12 @@ check-wasm:
     cargo check --target wasm32-unknown-unknown --no-default-features --features std,compress,simd
     cargo check --target wasm32-unknown-unknown --features __asm-commands,forbid-unsafe
 
+# Run debug-profile WASI tests under wasmtime on the default 1 MiB Wasm stack
+test-wasi:
+    CARGO_TARGET_WASM32_WASIP1_RUNNER=wasmtime CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --locked --target wasm32-wasip1 --features forbid-unsafe --all-targets
+    CARGO_TARGET_WASM32_WASIP1_RUNNER=wasmtime CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --locked --target wasm32-wasip1 --no-default-features --features decode-entropy,compress,heavy-batched,simd,forbid-unsafe --test formats debug_wasi_roundtrips_with_caller_stack_in_use -- --exact
+    CARGO_TARGET_WASM32_WASIP1_RUNNER=wasmtime CARGO_PROFILE_TEST_OPT_LEVEL=0 RUSTFLAGS="-C target-feature=+simd128" cargo test --locked --target wasm32-wasip1 --features heavy-windowed,forbid-unsafe --test formats debug_wasi_roundtrips_with_caller_stack_in_use -- --exact
+
 # Strict Clippy across default and experimental tiers
 clippy:
     cargo clippy --all-targets -- -D warnings

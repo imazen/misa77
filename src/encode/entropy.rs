@@ -102,27 +102,27 @@ pub(crate) struct FastState {
     h8_tab: Vec<[u32; 8]>,
     lit_pre: Vec<u32>,
     sub_lit_pre: Vec<u32>,
-    prices: Box<PriceTable>,
+    prices: Box<[PriceTable; 1]>,
     tokens: Vec<Token>,
     stream_a: Streams,
     stream_b: Streams,
     wbuf: Vec<u8>,
 }
 
-impl Default for FastState {
-    fn default() -> Self {
-        Self {
+impl FastState {
+    pub(crate) fn try_new() -> Result<Self, CompressionError> {
+        Ok(Self {
             h3_tab: Vec::new(),
             h4_tab: Vec::new(),
             h8_tab: Vec::new(),
             lit_pre: Vec::new(),
             sub_lit_pre: Vec::new(),
-            prices: PriceTable::boxed_prior(),
+            prices: PriceTable::try_boxed_prior()?,
             tokens: Vec::new(),
-            stream_a: Streams::default(),
-            stream_b: Streams::default(),
+            stream_a: Streams::try_new()?,
+            stream_b: Streams::try_new()?,
             wbuf: Vec::new(),
-        }
+        })
     }
 }
 
@@ -166,25 +166,25 @@ macro_rules! entropy_fast_body {
             let block_len = be - bs;
 
             if !have_prices {
-                $state.prices.set_prior();
+                $state.prices[0].set_prior();
             } else {
                 let prev = if cur_is_a {
                     &$state.stream_b
                 } else {
                     &$state.stream_a
                 };
-                $state.prices.set_from_streams(prev, false);
+                $state.prices[0].set_from_streams(prev, false);
             }
 
             let mut sub_rep_dis = 0u32;
             let mut sub_base = 0usize;
             let mut sub_end = 0usize;
 
-            if !$state.prices.sub {
+            if !$state.prices[0].sub {
                 let mut acc = 0u32;
                 $state.lit_pre[0] = 0;
                 for x in 0..block_len {
-                    acc += $state.prices.lit[usize::from($src[bs + x])];
+                    acc += $state.prices[0].lit[usize::from($src[bs + x])];
                     $state.lit_pre[x + 1] = acc;
                 }
             }
@@ -205,6 +205,7 @@ macro_rules! entropy_fast_body {
                 tokens,
                 ..
             } = $state;
+            let prices = &prices[0];
 
             macro_rules! mlen_fast {
                 ($pos:expr, $cand:expr, $head:expr, $max_l:expr) => {{
@@ -417,7 +418,7 @@ macro_rules! entropy_fast_body {
             } else {
                 &mut $state.stream_b
             };
-            let end_rep = cur.emit($src, bs, &$state.tokens, &$state.prices, rep_dis);
+            let end_rep = cur.emit($src, bs, &$state.tokens, &$state.prices[0], rep_dis);
             $stop.check()?;
             cur.analyse();
             let kept_coded =
@@ -609,16 +610,20 @@ pub(crate) struct MidState {
     nice_at: Vec<u32>,
     dp_mem: Vec<u32>,
     len_price: Box<[[[u32; 48]; RUN_TAB + 1]; 2]>,
-    prices: Box<PriceTable>,
+    prices: Box<[PriceTable; 1]>,
     tokens: Vec<Token>,
     stream_a: Streams,
     stream_b: Streams,
     wbuf: Vec<u8>,
 }
 
-impl Default for MidState {
-    fn default() -> Self {
-        Self {
+impl MidState {
+    pub(crate) fn try_new() -> Result<Self, CompressionError> {
+        let mut len_price: Box<[[[u32; 48]; RUN_TAB + 1]; 2]> = super::try_zeroed_box()?;
+        for plane in len_price.iter_mut() {
+            plane.fill([MID_NO_PRICE; 48]);
+        }
+        Ok(Self {
             h3_tab: Vec::new(),
             h4_tab: Vec::new(),
             h8_tab: Vec::new(),
@@ -629,13 +634,13 @@ impl Default for MidState {
             back_dis: Vec::new(),
             nice_at: Vec::new(),
             dp_mem: Vec::new(),
-            len_price: Box::new([[[MID_NO_PRICE; 48]; RUN_TAB + 1]; 2]),
-            prices: PriceTable::boxed_prior(),
+            len_price,
+            prices: PriceTable::try_boxed_prior()?,
             tokens: Vec::new(),
-            stream_a: Streams::default(),
-            stream_b: Streams::default(),
+            stream_a: Streams::try_new()?,
+            stream_b: Streams::try_new()?,
             wbuf: Vec::new(),
-        }
+        })
     }
 }
 
@@ -892,6 +897,7 @@ macro_rules! mid_dp_forward_body {
             prices,
             ..
         } = $state;
+        let prices = &prices[0];
         let (key0, rest) = dp_mem.split_at_mut($dp_stride);
         let (rep0, rest) = rest.split_at_mut($dp_stride);
         let (step0, rest) = rest.split_at_mut($dp_stride);
@@ -1527,14 +1533,14 @@ pub(crate) fn encode_mid(
 
         let passes = if !have_prices { 2usize } else { 1usize };
         if !have_prices {
-            state.prices.set_prior();
+            state.prices[0].set_prior();
         } else {
             let prev = if cur_is_a {
                 &state.stream_b
             } else {
                 &state.stream_a
             };
-            state.prices.set_from_streams(prev, false);
+            state.prices[0].set_from_streams(prev, false);
         }
 
         let mut end_rep = rep_dis;
@@ -1542,7 +1548,7 @@ pub(crate) fn encode_mid(
             for c in 0..2usize {
                 for run in 0..=RUN_TAB {
                     for len in 0..48usize {
-                        let pr = state.prices.carry_price[c][run][len];
+                        let pr = state.prices[0].carry_price[c][run][len];
                         state.len_price[c][run][len] =
                             if pr >= COST_INF { MID_NO_PRICE } else { pr };
                     }
@@ -1568,7 +1574,7 @@ pub(crate) fn encode_mid(
             } else {
                 &mut state.stream_b
             };
-            end_rep = cur.emit(input, bs, &state.tokens, &state.prices, rep_dis);
+            end_rep = cur.emit(input, bs, &state.tokens, &state.prices[0], rep_dis);
             if pass + 1 == passes {
                 stop.check()?;
             }
@@ -1579,7 +1585,7 @@ pub(crate) fn encode_mid(
                 } else {
                     &state.stream_b
                 };
-                state.prices.set_from_streams(cur_ref, false);
+                state.prices[0].set_from_streams(cur_ref, false);
             }
         }
         let cur = if cur_is_a {

@@ -12,6 +12,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 (none)
 
+### Fixed
+
+- **Prevent debug-build stack overflows on 1 MiB Wasm/WASI stacks:** Initialize
+  encoder states (`Compressor`), `Streams`, `PriceTable`, and `MidState`'s
+  `len_price` directly in heap-backed storage rather than staging large
+  temporaries on the stack (`Box::new(T::default())` and
+  `core::array::from_fn`), preserving `#![forbid(unsafe_code)]`, existing
+  bitstreams, and `.wasm` data-section size.
+
 ## [0.3.0] - 2026-12-28
 
 ### Breaking Changes
