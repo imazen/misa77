@@ -17,7 +17,7 @@ Pure-Rust lossless decompression and compression for all three [misa77](https://
 
 ```toml
 [dependencies]
-misa77 = "0.3.0"
+misa77 = "0.3.1"
 ```
 
 One-shot compression and bomb-safe bounded decompression (`compress` / `alloc`, default-enabled):

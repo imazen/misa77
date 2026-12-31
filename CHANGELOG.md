@@ -12,14 +12,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 (none)
 
+## [0.3.1] - 2026-12-31
+
 ### Fixed
 
-- **Prevent debug-build stack overflows on 1 MiB Wasm/WASI stacks:** Initialize
-  encoder states (`Compressor`), `Streams`, `PriceTable`, and `MidState`'s
-  `len_price` directly in heap-backed storage rather than staging large
-  temporaries on the stack (`Box::new(T::default())` and
-  `core::array::from_fn`), preserving `#![forbid(unsafe_code)]`, existing
-  bitstreams, and `.wasm` data-section size.
+- **Prevent debug-build stack overflows on 1 MiB Wasm/WASI stacks (`#10`, `4a0f76e`):**
+  Initialize `Compressor` states, `OptimalState::stream_store`, `Streams` tables,
+  `PriceTable` (single contiguous heap allocation via `bytemuck/min_const_generics`
+  under `compress`), and `MidState::len_price` directly in heap-backed storage
+  with fallible OOM handling instead of staging large temporaries on the stack
+  (`Box::new(T::default())` and `core::array::from_fn`). Cuts the largest debug
+  WASI stack frame from 247,216 B to 25,664 B while preserving
+  `#![forbid(unsafe_code)]`, existing bitstreams, `.wasm` data-section size, and
+  `v0.3.0` release throughput.
+- **WASI debug-stack regression coverage (`#10`, `4a0f76e`):** Added a
+  regression test exercising all ten compression modes and decompression with
+  512 KiB live on the caller stack at `opt-level = 0` on the default 1 MiB WASI
+  stack, plus `test-wasi` CI and `justfile` targets.
 
 ## [0.3.0] - 2026-12-28
 
