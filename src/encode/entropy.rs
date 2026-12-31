@@ -17,7 +17,7 @@ use enough::Stop;
 use crate::encode::OutputWriter;
 use crate::encode::block_coder::{
     CMD_OF, COST_INF, ENC_WINDOW, INITIAL_DIS, MAX_LIT, MIN_DIS, MIN_NEW_TOK_MATCH_LEN, PRICE_UNIT,
-    PriceTable, RUN_TAB, Streams, TK_LIT, TK_REP, Token, kind_of, min_len,
+    PriceTable, PriceTableOps, RUN_TAB, Streams, TK_LIT, TK_REP, Token, kind_of, min_len,
 };
 use crate::encode::simd_ops::{
     eqmask8_scalar, lcp_long_scalar, lcp32_scalar, relax_mid_scalar, rowpush8_scalar,
@@ -102,7 +102,7 @@ pub(crate) struct FastState {
     h8_tab: Vec<[u32; 8]>,
     lit_pre: Vec<u32>,
     sub_lit_pre: Vec<u32>,
-    prices: Box<[PriceTable; 1]>,
+    prices: PriceTable,
     tokens: Vec<Token>,
     stream_a: Streams,
     stream_b: Streams,
@@ -166,25 +166,25 @@ macro_rules! entropy_fast_body {
             let block_len = be - bs;
 
             if !have_prices {
-                $state.prices[0].set_prior();
+                $state.prices.set_prior();
             } else {
                 let prev = if cur_is_a {
                     &$state.stream_b
                 } else {
                     &$state.stream_a
                 };
-                $state.prices[0].set_from_streams(prev, false);
+                $state.prices.set_from_streams(prev, false);
             }
 
             let mut sub_rep_dis = 0u32;
             let mut sub_base = 0usize;
             let mut sub_end = 0usize;
 
-            if !$state.prices[0].sub {
+            if !$state.prices.sub() {
                 let mut acc = 0u32;
                 $state.lit_pre[0] = 0;
                 for x in 0..block_len {
-                    acc += $state.prices[0].lit[usize::from($src[bs + x])];
+                    acc += $state.prices.lit()[usize::from($src[bs + x])];
                     $state.lit_pre[x + 1] = acc;
                 }
             }
@@ -205,7 +205,6 @@ macro_rules! entropy_fast_body {
                 tokens,
                 ..
             } = $state;
-            let prices = &prices[0];
 
             macro_rules! mlen_fast {
                 ($pos:expr, $cand:expr, $head:expr, $max_l:expr) => {{
@@ -260,7 +259,7 @@ macro_rules! entropy_fast_body {
                                     i64::from(prices.offset_price(kind, dis))
                                 };
                                 let sum_len = len.min(64);
-                                let sum = if !prices.sub {
+                                let sum = if !prices.sub() {
                                     i64::from(lit_pre[pos + sum_len - bs])
                                         - i64::from(lit_pre[pos - bs])
                                 } else {
@@ -275,7 +274,7 @@ macro_rules! entropy_fast_body {
                                         let rdu = rdis as usize;
                                         for x in sub_end..(pos + sum_len) {
                                             let b = $src[x].wrapping_sub($src[x - rdu]);
-                                            acc += prices.lit[usize::from(b)];
+                                            acc += prices.lit()[usize::from(b)];
                                             sub_lit_pre[x - sub_base + 1] = acc;
                                         }
                                         sub_end = pos + sum_len;
@@ -418,7 +417,7 @@ macro_rules! entropy_fast_body {
             } else {
                 &mut $state.stream_b
             };
-            let end_rep = cur.emit($src, bs, &$state.tokens, &$state.prices[0], rep_dis);
+            let end_rep = cur.emit($src, bs, &$state.tokens, &$state.prices, rep_dis);
             $stop.check()?;
             cur.analyse();
             let kept_coded =
@@ -610,7 +609,7 @@ pub(crate) struct MidState {
     nice_at: Vec<u32>,
     dp_mem: Vec<u32>,
     len_price: Box<[[[u32; 48]; RUN_TAB + 1]; 2]>,
-    prices: Box<[PriceTable; 1]>,
+    prices: PriceTable,
     tokens: Vec<Token>,
     stream_a: Streams,
     stream_b: Streams,
@@ -619,10 +618,8 @@ pub(crate) struct MidState {
 
 impl MidState {
     pub(crate) fn try_new() -> Result<Self, CompressionError> {
-        let mut len_price: Box<[[[u32; 48]; RUN_TAB + 1]; 2]> = super::try_zeroed_box()?;
-        for plane in len_price.iter_mut() {
-            plane.fill([MID_NO_PRICE; 48]);
-        }
+        // `encode_mid` overwrites every `len_price` entry before reading it.
+        let len_price: Box<[[[u32; 48]; RUN_TAB + 1]; 2]> = super::try_zeroed_box()?;
         Ok(Self {
             h3_tab: Vec::new(),
             h4_tab: Vec::new(),
@@ -897,14 +894,13 @@ macro_rules! mid_dp_forward_body {
             prices,
             ..
         } = $state;
-        let prices = &prices[0];
         let (key0, rest) = dp_mem.split_at_mut($dp_stride);
         let (rep0, rest) = rest.split_at_mut($dp_stride);
         let (step0, rest) = rest.split_at_mut($dp_stride);
         let (key1, rest) = rest.split_at_mut($dp_stride);
         let (rep1, step1) = rest.split_at_mut($dp_stride);
 
-        let whole_cmd_price = prices.cmd[usize::from(CMD_OF.lit[MAX_LIT])];
+        let whole_cmd_price = prices.cmd()[usize::from(CMD_OF.lit[MAX_LIT])];
 
         key0[..$block_len + MID_DP_SLACK].fill(MID_UNREACHED);
         key1[..$block_len + MID_DP_SLACK].fill(MID_UNREACHED);
@@ -980,7 +976,7 @@ macro_rules! mid_dp_forward_body {
                     (run, 0)
                 };
                 let whole_price = (whole_cmds as u32) * whole_cmd_price;
-                let cost = cur_key - (prices.run_extra[run_rest] + whole_price);
+                let cost = cur_key - (prices.run_extra()[run_rest] + whole_price);
                 let base = cost + whole_price;
 
                 let rdu = rdis as usize;
@@ -1038,13 +1034,13 @@ macro_rules! mid_dp_forward_body {
                 }
 
                 // Literal step
-                let x = if prices.sub {
+                let x = if prices.sub() {
                     $src[p].wrapping_sub($src[p - rdu])
                 } else {
                     $src[p]
                 };
                 lits[lit_cnt] = (
-                    cost + prices.lit[usize::from(x)] + prices.run_extra_price(run + 1),
+                    cost + prices.lit()[usize::from(x)] + prices.run_extra_price(run + 1),
                     rdis,
                     (u32::from(TK_LIT) << MID_STEP_KIND_SHIFT) | from | ((run + 1) as u32),
                 );
@@ -1533,22 +1529,23 @@ pub(crate) fn encode_mid(
 
         let passes = if !have_prices { 2usize } else { 1usize };
         if !have_prices {
-            state.prices[0].set_prior();
+            state.prices.set_prior();
         } else {
             let prev = if cur_is_a {
                 &state.stream_b
             } else {
                 &state.stream_a
             };
-            state.prices[0].set_from_streams(prev, false);
+            state.prices.set_from_streams(prev, false);
         }
 
         let mut end_rep = rep_dis;
         for pass in 0..passes {
+            let carry_price = state.prices.carry_price();
             for c in 0..2usize {
                 for run in 0..=RUN_TAB {
                     for len in 0..48usize {
-                        let pr = state.prices[0].carry_price[c][run][len];
+                        let pr = carry_price[c][run][len];
                         state.len_price[c][run][len] =
                             if pr >= COST_INF { MID_NO_PRICE } else { pr };
                     }
@@ -1574,7 +1571,7 @@ pub(crate) fn encode_mid(
             } else {
                 &mut state.stream_b
             };
-            end_rep = cur.emit(input, bs, &state.tokens, &state.prices[0], rep_dis);
+            end_rep = cur.emit(input, bs, &state.tokens, &state.prices, rep_dis);
             if pass + 1 == passes {
                 stop.check()?;
             }
@@ -1585,7 +1582,7 @@ pub(crate) fn encode_mid(
                 } else {
                     &state.stream_b
                 };
-                state.prices[0].set_from_streams(cur_ref, false);
+                state.prices.set_from_streams(cur_ref, false);
             }
         }
         let cur = if cur_is_a {

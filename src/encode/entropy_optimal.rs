@@ -17,8 +17,8 @@ use enough::Stop;
 
 use crate::encode::OutputWriter;
 use crate::encode::block_coder::{
-    INITIAL_DIS, MAX_LIT, MIN_DIS, MIN_NEW_TOK_MATCH_LEN, PriceTable, RUN_TAB, Streams, TK_LIT,
-    TK_REP, Token, class_of, histogram, kind_of, min_len,
+    INITIAL_DIS, MAX_LIT, MIN_DIS, MIN_NEW_TOK_MATCH_LEN, PriceTable, PriceTableOps, RUN_TAB,
+    Streams, TK_LIT, TK_REP, Token, class_of, histogram, kind_of, min_len,
 };
 use crate::encode::simd_ops::{lcp_long_scalar, log2_f64, relax_opt_scalar};
 use crate::error::CompressionError;
@@ -922,7 +922,7 @@ const fn run_of(l: u32) -> usize {
 }
 
 pub(crate) struct OptimalState {
-    prices: Box<[PriceTable; 1]>,
+    prices: PriceTable,
     tokens: Vec<Token>,
     stream_store: Box<[Streams; 5]>,
     wbuf: Vec<u8>,
@@ -1127,7 +1127,7 @@ macro_rules! opt_parse_k {
         } else {
             &$state.plain_matches
         };
-        let prices = &$state.prices[0];
+        let prices = &$state.prices;
 
         let dp_stride: usize = $dp_stride;
         let (k0, rest) = $state.dp_mem.split_at_mut(dp_stride);
@@ -1201,7 +1201,7 @@ macro_rules! opt_parse_k {
                     let each_end = hi.min(OPT_ALL_LENS);
                     if lo <= each_end {
                         if run <= RUN_TAB {
-                            let price_row = &prices.carry_price[class_of(kind)][run];
+                            let price_row = &prices.carry_price()[class_of(kind)][run];
                             $relax_opt::<K>(
                                 i,
                                 base,
@@ -1316,12 +1316,12 @@ macro_rules! opt_parse_k {
 
             // Literal from every arrival
             for j in 0..cnt {
-                let byte = if prices.sub {
+                let byte = if prices.sub() {
                     $text[at].wrapping_sub($text[at - (a_rep[j] as usize)])
                 } else {
                     $text[at]
                 };
-                let c = a_cost[j] + prices.lit[usize::from(byte)];
+                let c = a_cost[j] + prices.lit()[usize::from(byte)];
                 let run = a_run[j] + 1;
                 offer!(
                     i + 1,
@@ -1495,10 +1495,11 @@ macro_rules! entropy_optimal_body {
                     let passes = if need_prior { 2usize } else { 1usize };
                     for pass in 0..passes {
                         let out_idx = if need_prior && pass == 0 {
-                            $state.prices[0].set_prior();
+                            $state.prices.set_prior();
                             spare
                         } else {
-                            $state.prices[0]
+                            $state
+                                .prices
                                 .set_from_streams(&$state.stream_store[learn_idx], false);
                             first_parse[f]
                         };
@@ -1510,7 +1511,7 @@ macro_rules! entropy_optimal_body {
                             text_ref,
                             boff,
                             &$state.tokens,
-                            &$state.prices[0],
+                            &$state.prices,
                             rep_dis,
                         );
                         $state.stream_store[out_idx].analyse();
@@ -1534,7 +1535,9 @@ macro_rules! entropy_optimal_body {
                     0usize
                 };
 
-                $state.prices[0].set_from_streams(&$state.stream_store[first_parse[form]], true);
+                $state
+                    .prices
+                    .set_from_streams(&$state.stream_store[first_parse[form]], true);
                 let is_delta = form == 1;
                 let dtext = if is_delta {
                     core::mem::take(&mut $state.delta_text)
@@ -1554,7 +1557,7 @@ macro_rules! entropy_optimal_body {
                     text_ref,
                     boff,
                     &$state.tokens,
-                    &$state.prices[0],
+                    &$state.prices,
                     rep_dis,
                 );
                 if is_delta {

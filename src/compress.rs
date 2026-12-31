@@ -376,10 +376,14 @@ macro_rules! mode_runner {
     };
 }
 
+fn try_default<T: Default>() -> Result<T, CompressionError> {
+    Ok(T::default())
+}
+
 mode_runner!(
     compress_light_fast,
     light::State,
-    || Ok(light::State::default()),
+    try_default::<light::State>,
     light::encode_blitz,
     input_first,
     LIGHT_SMALL_LIM,
@@ -388,7 +392,7 @@ mode_runner!(
 mode_runner!(
     compress_light_swift,
     light::State,
-    || Ok(light::State::default()),
+    try_default::<light::State>,
     light::encode_swift,
     input_first,
     LIGHT_SMALL_LIM,
@@ -397,7 +401,7 @@ mode_runner!(
 mode_runner!(
     compress_light_balanced,
     light::State,
-    || Ok(light::State::default()),
+    try_default::<light::State>,
     light::encode_loose,
     input_first,
     LIGHT_SMALL_LIM,
@@ -406,7 +410,7 @@ mode_runner!(
 mode_runner!(
     compress_light_keen,
     light::State,
-    || Ok(light::State::default()),
+    try_default::<light::State>,
     light::encode_keen,
     input_first,
     LIGHT_SMALL_LIM,
@@ -415,7 +419,7 @@ mode_runner!(
 mode_runner!(
     compress_light_optimal,
     light::State,
-    || Ok(light::State::default()),
+    try_default::<light::State>,
     light::encode_optimal,
     input_first,
     LIGHT_SMALL_LIM,
@@ -424,7 +428,7 @@ mode_runner!(
 mode_runner!(
     compress_heavy,
     heavy::State,
-    || Ok(heavy::State::default()),
+    try_default::<heavy::State>,
     heavy::encode_fast,
     state_first,
     HEAVY_SMALL_LIM,
@@ -433,7 +437,7 @@ mode_runner!(
 mode_runner!(
     compress_heavy_optimal,
     heavy::State,
-    || Ok(heavy::State::default()),
+    try_default::<heavy::State>,
     heavy::encode_optimal,
     state_first,
     HEAVY_SMALL_LIM,

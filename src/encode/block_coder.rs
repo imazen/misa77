@@ -9,7 +9,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use super::{huffman, try_boxed_array, try_zeroed_box};
+use super::{huffman, try_zeroed_box};
 use crate::codebook;
 use crate::encode::OutputWriter;
 use crate::encode::simd_ops::log2_f64;
@@ -108,105 +108,82 @@ fn time_price(cycles: f64) -> u32 {
     (cycles * (f64::from(LAMBDA) * 8.0 / 1000.0 * f64::from(PRICE_UNIT)) + 0.5) as u32
 }
 
+/// 1-byte-aligned tail fields of [`PriceTable`]:
+/// `(sub, lit_first, match_first, carry_cmd)`.
+type PriceTableBytes = (
+    bool,                                  // 0: sub
+    [u8; RUN_TAB + 1],                     // 1: lit_first
+    [u8; LEN_TAB + 1],                     // 2: match_first
+    [[[u8; LEN_TAB + 1]; RUN_TAB + 1]; 2], // 3: carry_cmd
+);
+
+/// Flat, contiguous, `bytemuck::Zeroable` backing storage for [`PriceTable`].
+///
+/// Packs the eight `[u32; 256]` lookup tables (`cmd`, `lit`, `o1`, `o2[0..2]`,
+/// `o3[0..3]`) and scalar parameters (`f1`, `f2`, `merge`, `far`) at the front
+/// of an arity-8 tuple so every field sits at the same contiguous byte offsets
+/// as a flat struct while `bytemuck::allocation::try_zeroed_box` initializes
+/// the entire ~51 KiB table on the heap with zero stack temporary, zero
+/// `.rodata` static, zero proc-macros, and `#![forbid(unsafe_code)]`.
+type PriceTableData = (
+    [[u32; 256]; 8],    // 0: [cmd, lit, o1, o2[0], o2[1], o3[0], o3[1], o3[2]]
+    [u32; 6],           // 1: [f1[0], f1[1], f2[0], f2[1], merge, far]
+    [u32; RUN_TAB + 1], // 2: lit_price
+    [u32; LEN_TAB + 1], // 3: match_price
+    [[[u32; LEN_TAB + 1]; RUN_TAB + 1]; 2], // 4: carry_price
+    [[u32; LEN_TAB + 1]; TK_CNT], // 5: token_cnt
+    [u32; RUN_TAB + 1], // 6: run_extra
+    PriceTableBytes,    // 7: (sub, lit_first, match_first, carry_cmd)
+);
+
+const PT_CMD: usize = 0;
+const PT_LIT: usize = 1;
+const PT_O1: usize = 2;
+const PT_O2L: usize = 3;
+const PT_O2H: usize = 4;
+const PT_O3L: usize = 5;
+const PT_O3M: usize = 6;
+const PT_O3H: usize = 7;
+
+const PT_F1_0: usize = 0;
+const PT_F1_1: usize = 1;
+const PT_F2_0: usize = 2;
+const PT_F2_1: usize = 3;
+const PT_MERGE: usize = 4;
+const PT_FAR: usize = 5;
+
 /// Modelled (ratio + decode time) price table for Entropy block parsing.
 ///
 /// `carry_price[cls][run][len]` stores consecutive match lengths contiguously so
 /// both L12 (`entropy_mid`) and L13 (`entropy_optimal`) can load 8- or 16-lane
 /// SIMD vectors directly with zero transpose.
-pub(crate) struct PriceTable {
-    pub(crate) cmd: [u32; 256],
-    pub(crate) lit: [u32; 256],
-    pub(crate) sub: bool,
-    pub(crate) o1: [u32; 256],
-    pub(crate) o2: [[u32; 256]; 2],
-    pub(crate) o3: [[u32; 256]; 3],
-    pub(crate) f1: [u32; 2],
-    pub(crate) f2: [u32; 2],
-    pub(crate) merge: u32,
-    pub(crate) far: u32,
-    pub(crate) lit_price: [u32; RUN_TAB + 1],
-    pub(crate) lit_first: [u8; RUN_TAB + 1],
-    pub(crate) match_price: [u32; LEN_TAB + 1],
-    pub(crate) match_first: [u8; LEN_TAB + 1],
-    pub(crate) carry_price: Box<[[[u32; LEN_TAB + 1]; RUN_TAB + 1]; 2]>,
-    pub(crate) carry_cmd: Box<[[[u8; LEN_TAB + 1]; RUN_TAB + 1]; 2]>,
-    pub(crate) token_cnt: Box<[[u32; LEN_TAB + 1]; TK_CNT]>,
-    pub(crate) run_extra: [u32; RUN_TAB + 1],
-}
+pub(crate) struct PriceTable(Box<[PriceTableData; 1]>);
 
 #[cfg(feature = "std")]
-static PRIOR: std::sync::OnceLock<Box<[PriceTable; 1]>> = std::sync::OnceLock::new();
+static PRIOR: std::sync::OnceLock<PriceTable> = std::sync::OnceLock::new();
 
 impl PriceTable {
-    fn try_boxed_zeroed() -> Result<Box<[Self; 1]>, CompressionError> {
-        let carry_price = try_zeroed_box()?;
-        let carry_cmd = try_zeroed_box()?;
-        let token_cnt = try_zeroed_box()?;
+    #[cfg(feature = "std")]
+    fn try_boxed_copy(source: &PriceTableData) -> Result<Self, CompressionError> {
         let mut tables = Vec::new();
         tables
             .try_reserve_exact(1)
             .map_err(|_| CompressionError::AllocationFailed)?;
-        tables.push(Self {
-            cmd: [0; 256],
-            lit: [0; 256],
-            sub: false,
-            o1: [0; 256],
-            o2: [[0; 256]; 2],
-            o3: [[0; 256]; 3],
-            f1: [0; 2],
-            f2: [0; 2],
-            merge: 0,
-            far: 0,
-            lit_price: [0; RUN_TAB + 1],
-            lit_first: [0; RUN_TAB + 1],
-            match_price: [0; LEN_TAB + 1],
-            match_first: [0; LEN_TAB + 1],
-            carry_price,
-            carry_cmd,
-            token_cnt,
-            run_extra: [0; RUN_TAB + 1],
-        });
-        Box::<[Self; 1]>::try_from(tables.into_boxed_slice())
+        // Copy directly from the borrowed table into the allocation without a stack temporary.
+        tables.extend_from_slice(core::slice::from_ref(source));
+        Box::<[PriceTableData; 1]>::try_from(tables.into_boxed_slice())
+            .map(Self)
             .map_err(|_| CompressionError::AllocationFailed)
     }
 
-    #[cfg(feature = "std")]
-    fn copy_from(&mut self, source: &Self) {
-        self.cmd.copy_from_slice(&source.cmd);
-        self.lit.copy_from_slice(&source.lit);
-        self.sub = source.sub;
-        self.o1.copy_from_slice(&source.o1);
-        self.o2.copy_from_slice(&source.o2);
-        self.o3.copy_from_slice(&source.o3);
-        self.f1 = source.f1;
-        self.f2 = source.f2;
-        self.merge = source.merge;
-        self.far = source.far;
-        self.lit_price.copy_from_slice(&source.lit_price);
-        self.lit_first.copy_from_slice(&source.lit_first);
-        self.match_price.copy_from_slice(&source.match_price);
-        self.match_first.copy_from_slice(&source.match_first);
-        self.carry_price.copy_from_slice(&*source.carry_price);
-        self.carry_cmd.copy_from_slice(&*source.carry_cmd);
-        self.token_cnt.copy_from_slice(&*source.token_cnt);
-        self.run_extra.copy_from_slice(&source.run_extra);
-    }
-
-    #[cfg(feature = "std")]
-    fn try_boxed_copy(source: &Self) -> Result<Box<[Self; 1]>, CompressionError> {
-        let mut table = Self::try_boxed_zeroed()?;
-        table[0].copy_from(source);
-        Ok(table)
-    }
-
-    fn try_build_prior() -> Result<Box<[Self; 1]>, CompressionError> {
-        let mut table = Self::try_boxed_zeroed()?;
-        table[0].compute_prior();
+    fn try_build_prior() -> Result<Self, CompressionError> {
+        let mut table = Self(try_zeroed_box()?);
+        table.0[0].compute_prior();
         Ok(table)
     }
 
     #[inline(never)]
-    pub(crate) fn try_boxed_prior() -> Result<Box<[Self; 1]>, CompressionError> {
+    pub(crate) fn try_boxed_prior() -> Result<Self, CompressionError> {
         #[cfg(feature = "std")]
         {
             let prior = if let Some(prior) = PRIOR.get() {
@@ -215,19 +192,55 @@ impl PriceTable {
                 let built = Self::try_build_prior()?;
                 PRIOR.get_or_init(|| built)
             };
-            Self::try_boxed_copy(&prior[0])
+            Self::try_boxed_copy(&prior.0[0])
         }
         #[cfg(not(feature = "std"))]
         {
             Self::try_build_prior()
         }
     }
+}
 
+impl core::ops::Deref for PriceTable {
+    type Target = PriceTableData;
+
+    #[inline(always)]
+    fn deref(&self) -> &PriceTableData {
+        &self.0[0]
+    }
+}
+
+impl core::ops::DerefMut for PriceTable {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut PriceTableData {
+        &mut self.0[0]
+    }
+}
+
+pub(crate) trait PriceTableOps {
+    fn set_prior(&mut self);
+    fn compute_prior(&mut self);
+    fn set_from_streams(&mut self, p: &Streams, same_block: bool);
+    fn build_splits(&mut self);
+    fn build_run_extra(&mut self);
+    fn cmd(&self) -> &[u32; 256];
+    fn lit(&self) -> &[u32; 256];
+    fn sub(&self) -> bool;
+    fn run_extra(&self) -> &[u32; RUN_TAB + 1];
+    fn carry_price(&self) -> &[[[u32; LEN_TAB + 1]; RUN_TAB + 1]; 2];
+    fn lit_cmds_price(&self, r: usize) -> u32;
+    fn match_cmds_price(&self, m: usize) -> u32;
+    fn token_price(&self, kind: u8, len: usize, run: usize) -> u32;
+    fn run_extra_price(&self, r: usize) -> u32;
+    fn offset_price(&self, kind: u8, dis: u32) -> u32;
+}
+
+impl PriceTableOps for PriceTableData {
     #[inline(never)]
-    pub(crate) fn set_prior(&mut self) {
+    fn set_prior(&mut self) {
         #[cfg(feature = "std")]
         if let Some(prior) = PRIOR.get() {
-            self.copy_from(&prior[0]);
+            core::slice::from_mut(self).copy_from_slice(&*prior.0);
             return;
         }
         self.compute_prior();
@@ -235,8 +248,9 @@ impl PriceTable {
 
     #[inline(never)]
     fn compute_prior(&mut self) {
+        let d = &mut *self;
         let cmd_time = time_price(CYC_CMD + CYC_FIRST);
-        for (c, slot) in self.cmd.iter_mut().enumerate() {
+        for (c, slot) in d.0[PT_CMD].iter_mut().enumerate() {
             let is_r = c < codebook::FIRST_NEW as usize;
             let lit = usize::from(codebook::COMMAND_PACK[2 * c]);
             let len = usize::from(codebook::COMMAND_PACK[2 * c + 1]) - lit;
@@ -253,19 +267,17 @@ impl PriceTable {
                 };
             *slot = (bits.min(13.0) * f64::from(PRICE_UNIT)) as u32 + cmd_time;
         }
-        self.lit.fill(8 * PRICE_UNIT);
-        self.o1.fill(8 * PRICE_UNIT);
-        self.o2[0].fill(8 * PRICE_UNIT);
-        self.o2[1].fill(8 * PRICE_UNIT);
-        self.o3[0].fill(8 * PRICE_UNIT);
-        self.o3[1].fill(8 * PRICE_UNIT);
-        self.o3[2].fill(8 * PRICE_UNIT);
-        self.f1 = [PRICE_UNIT; 2];
-        self.f2 = [PRICE_UNIT; 2];
-        self.sub = false;
-        self.merge = time_price(CYC_MERGE);
-        self.far = time_price(CYC_FAR);
-        for row in &mut self.token_cnt[..TK_CNT] {
+        for table in &mut d.0[PT_LIT..] {
+            table.fill(8 * PRICE_UNIT);
+        }
+        d.1[PT_F1_0] = PRICE_UNIT;
+        d.1[PT_F1_1] = PRICE_UNIT;
+        d.1[PT_F2_0] = PRICE_UNIT;
+        d.1[PT_F2_1] = PRICE_UNIT;
+        d.7.0 = false;
+        d.1[PT_MERGE] = time_price(CYC_MERGE);
+        d.1[PT_FAR] = time_price(CYC_FAR);
+        for row in &mut d.5[..TK_CNT] {
             for (len, slot) in row.iter_mut().enumerate().take(LEN_TAB + 1) {
                 *slot = u32::from((3..=12).contains(&len));
             }
@@ -275,13 +287,15 @@ impl PriceTable {
     }
 
     #[inline(never)]
-    pub(crate) fn set_from_streams(&mut self, p: &Streams, same_block: bool) {
-        let cc = &p.code[C_CMD];
+    fn set_from_streams(&mut self, p: &Streams, same_block: bool) {
+        let d = &mut *self;
+        let pt = &*p.tables;
+        let cc = &pt.1[C_CMD];
         let mut class_cnt = [0.0f64; 2];
         let mut lit_cnt = [[0.0f64; 16]; 2];
         let mut len_cnt = [[0.0f64; 33]; 2];
         let mut total = 0.0f64;
-        for (c, &hist_c) in cc.hist.iter().enumerate() {
+        for (c, &hist_c) in cc.0.iter().enumerate() {
             let cls = usize::from(c >= codebook::FIRST_NEW as usize);
             let lit = usize::from(codebook::COMMAND_PACK[2 * c]);
             let len = usize::from(codebook::COMMAND_PACK[2 * c + 1]) - lit;
@@ -293,8 +307,8 @@ impl PriceTable {
         }
         let cmd_time = time_price(CYC_CMD + CYC_HUF);
         for c in 0..256usize {
-            let mut bits = f64::from(cc.len[c]);
-            if cc.len[c] == 0 {
+            let mut bits = f64::from(cc.1[c]);
+            if cc.1[c] == 0 {
                 if same_block {
                     bits = UNSEEN_BITS;
                 } else {
@@ -308,88 +322,74 @@ impl PriceTable {
                     bits = est.clamp(2.0, UNSEEN_BITS);
                 }
             }
-            self.cmd[c] = (bits * f64::from(PRICE_UNIT)) as u32 + cmd_time;
+            d.0[PT_CMD][c] = (bits * f64::from(PRICE_UNIT)) as u32 + cmd_time;
         }
 
-        self.sub = p.sub;
-        Self::byte_prices(
-            &p.code[if p.sub { C_LIT_SUB } else { C_LIT }],
-            &mut self.lit,
+        d.7.0 = p.sub;
+        byte_prices(
+            &pt.1[if p.sub { C_LIT_SUB } else { C_LIT }],
+            &mut d.0[PT_LIT],
         );
-        Self::byte_prices(&p.code[C_O1], &mut self.o1);
-        Self::byte_prices(&p.code[C_O2L], &mut self.o2[0]);
-        Self::byte_prices(&p.code[C_O2H], &mut self.o2[1]);
-        Self::byte_prices(&p.code[C_O3L], &mut self.o3[0]);
-        Self::byte_prices(&p.code[C_O3M], &mut self.o3[1]);
-        Self::byte_prices(&p.code[C_O3H], &mut self.o3[2]);
-        Self::flag_prices(&p.code[C_F1], p.f1.len(), &mut self.f1);
-        Self::flag_prices(&p.code[C_F2], p.f2.len(), &mut self.f2);
-        self.merge = time_price(CYC_MERGE);
-        self.far = time_price(CYC_FAR);
-        self.token_cnt.copy_from_slice(&*p.token_cnt);
+        byte_prices(&pt.1[C_O1], &mut d.0[PT_O1]);
+        byte_prices(&pt.1[C_O2L], &mut d.0[PT_O2L]);
+        byte_prices(&pt.1[C_O2H], &mut d.0[PT_O2H]);
+        byte_prices(&pt.1[C_O3L], &mut d.0[PT_O3L]);
+        byte_prices(&pt.1[C_O3M], &mut d.0[PT_O3M]);
+        byte_prices(&pt.1[C_O3H], &mut d.0[PT_O3H]);
+        let f1_p = flag_price(&pt.1[C_F1], p.f1.len());
+        let f2_p = flag_price(&pt.1[C_F2], p.f2.len());
+        d.1[PT_F1_0] = f1_p;
+        d.1[PT_F1_1] = f1_p;
+        d.1[PT_F2_0] = f2_p;
+        d.1[PT_F2_1] = f2_p;
+        d.1[PT_MERGE] = time_price(CYC_MERGE);
+        d.1[PT_FAR] = time_price(CYC_FAR);
+        d.5.copy_from_slice(&pt.0);
         self.build_splits();
         self.build_run_extra();
     }
 
-    fn byte_prices(c: &StreamCode, out: &mut [u32; 256]) {
-        let huf_t = time_price(CYC_HUF);
-        if !c.huffman {
-            out.fill(8 * PRICE_UNIT);
-        } else {
-            for (a, slot) in out.iter_mut().enumerate() {
-                let bits = if c.len[a] != 0 {
-                    f64::from(c.len[a])
-                } else {
-                    UNSEEN_BITS
-                };
-                *slot = (bits * f64::from(PRICE_UNIT)) as u32 + huf_t;
-            }
-        }
-    }
-
-    fn flag_prices(c: &StreamCode, flag_cnt: usize, out: &mut [u32; 2]) {
-        let mut bits = 1.0f64;
-        if c.huffman && flag_cnt != 0 {
-            bits = (8.0 * (c.size as f64) / (flag_cnt as f64)).min(1.0);
-        }
-        let p = (bits * f64::from(PRICE_UNIT)) as u32;
-        out[0] = p;
-        out[1] = p;
-    }
-
     #[inline(never)]
-    pub(crate) fn build_splits(&mut self) {
-        self.lit_price[0] = 0;
-        self.lit_first[0] = 0;
+    fn build_splits(&mut self) {
+        let d = self;
+        let cmd = &d.0[PT_CMD];
+        let lit_price = &mut d.2;
+        let lit_first = &mut d.7.1;
+        let match_price = &mut d.3;
+        let match_first = &mut d.7.2;
+        let carry_price = &mut d.4;
+        let carry_cmd = &mut d.7.3;
+
+        lit_price[0] = 0;
+        lit_first[0] = 0;
         for r in 1..=RUN_TAB {
             let mut best = COST_INF;
             let mut best_j = 0u8;
             for j in 1..=r.min(MAX_LIT) {
-                let p = self.lit_price[r - j].saturating_add(self.cmd[usize::from(CMD_OF.lit[j])]);
+                let p = lit_price[r - j].saturating_add(cmd[usize::from(CMD_OF.lit[j])]);
                 if p < best {
                     best = p;
                     best_j = j as u8;
                 }
             }
-            self.lit_price[r] = best;
-            self.lit_first[r] = best_j;
+            lit_price[r] = best;
+            lit_first[r] = best_j;
         }
 
-        self.match_price[0] = 0;
-        self.match_first[0] = 0;
+        match_price[0] = 0;
+        match_first[0] = 0;
         for m in 1..=LEN_TAB {
             let mut best = COST_INF;
             let mut best_j = 0u8;
             for j in 1..=m.min(MAX_MATCH_LEN) {
-                let p = self.match_price[m - j]
-                    .saturating_add(self.cmd[usize::from(CMD_OF.match_only[j])]);
+                let p = match_price[m - j].saturating_add(cmd[usize::from(CMD_OF.match_only[j])]);
                 if p < best {
                     best = p;
                     best_j = j as u8;
                 }
             }
-            self.match_price[m] = best;
-            self.match_first[m] = best_j;
+            match_price[m] = best;
+            match_first[m] = best_j;
         }
 
         for cls in 0..2usize {
@@ -400,15 +400,14 @@ impl PriceTable {
             } else {
                 (codebook::FIRST_NEW as usize, 256usize)
             };
-            for c in c_lo..c_hi {
+            for (c, &cc) in cmd.iter().enumerate().take(c_hi).skip(c_lo) {
                 let e_lit = usize::from(codebook::COMMAND_PACK[2 * c]);
                 let e_len = usize::from(codebook::COMMAND_PACK[2 * c + 1]) - e_lit;
                 if e_len == 0 {
                     continue;
                 }
-                let cc = self.cmd[c];
                 for len in e_len..=LEN_TAB {
-                    let price = cc.saturating_add(self.match_price[len - e_len]);
+                    let price = cc.saturating_add(match_price[len - e_len]);
                     if price < tail_price[e_lit][len] {
                         tail_price[e_lit][len] = price;
                         tail_cmd[e_lit][len] = c as u8;
@@ -417,12 +416,12 @@ impl PriceTable {
             }
 
             for run in 0..=RUN_TAB {
-                let cp = &mut self.carry_price[cls][run];
-                let cc = &mut self.carry_cmd[cls][run];
+                let cp = &mut carry_price[cls][run];
+                let cc = &mut carry_cmd[cls][run];
                 cp.fill(COST_INF);
                 cc.fill(0);
                 for a in 0..=run.min(MAX_LIT) {
-                    let lp = self.lit_price[run - a];
+                    let lp = lit_price[run - a];
                     let tp_row = &tail_price[a];
                     let tc_row = &tail_cmd[a];
                     for len in 1..=LEN_TAB {
@@ -444,18 +443,22 @@ impl PriceTable {
     }
 
     #[inline(never)]
-    pub(crate) fn build_run_extra(&mut self) {
-        self.run_extra.fill(0);
+    fn build_run_extra(&mut self) {
+        let d = self;
+        let run_extra = &mut d.6;
+        let carry_price = &d.4;
+        let token_cnt = &d.5;
+
+        run_extra.fill(0);
         let mut extras = [0i64; RUN_TAB + 1];
         let mut total = 0u64;
-        for kind in 0..TK_CNT {
+        for (kind, kind_cnts) in token_cnt.iter().enumerate().take(TK_CNT) {
             let cls = class_of(kind as u8);
-            for len in 1..=LEN_TAB {
-                let cnt = self.token_cnt[kind][len];
+            for (len, &cnt) in kind_cnts.iter().enumerate().take(LEN_TAB + 1).skip(1) {
                 if cnt == 0 {
                     continue;
                 }
-                let p0 = self.carry_price[cls][0][len];
+                let p0 = carry_price[cls][0][len];
                 if p0 >= COST_INF {
                     continue;
                 }
@@ -463,12 +466,12 @@ impl PriceTable {
                 let cnt_i = i64::from(cnt);
                 let p0_i = i64::from(p0);
                 for (r, slot) in extras.iter_mut().enumerate().skip(1) {
-                    let pr = self.carry_price[cls][r][len];
+                    let pr = carry_price[cls][r][len];
                     *slot += cnt_i * (i64::from(pr) - p0_i);
                 }
             }
         }
-        for (dst, &extra) in self.run_extra[1..].iter_mut().zip(&extras[1..]) {
+        for (dst, &extra) in run_extra[1..].iter_mut().zip(&extras[1..]) {
             if extra > 0 {
                 *dst = (extra as u64).checked_div(total).unwrap_or(0) as u32;
             }
@@ -476,67 +479,120 @@ impl PriceTable {
     }
 
     #[inline(always)]
-    pub(crate) fn lit_cmds_price(&self, r: usize) -> u32 {
+    fn cmd(&self) -> &[u32; 256] {
+        &self.0[PT_CMD]
+    }
+
+    #[inline(always)]
+    fn lit(&self) -> &[u32; 256] {
+        &self.0[PT_LIT]
+    }
+
+    #[inline(always)]
+    fn sub(&self) -> bool {
+        self.7.0
+    }
+
+    #[inline(always)]
+    fn run_extra(&self) -> &[u32; RUN_TAB + 1] {
+        &self.6
+    }
+
+    #[inline(always)]
+    fn carry_price(&self) -> &[[[u32; LEN_TAB + 1]; RUN_TAB + 1]; 2] {
+        &self.4
+    }
+
+    #[inline(always)]
+    fn lit_cmds_price(&self, r: usize) -> u32 {
         if r <= RUN_TAB {
-            return self.lit_price[r];
+            return self.2[r];
         }
         let q = (r - (MAX_LIT + 1)) / MAX_LIT;
-        self.lit_price[r - MAX_LIT * q] + (q as u32) * self.cmd[usize::from(CMD_OF.lit[MAX_LIT])]
+        self.2[r - MAX_LIT * q] + (q as u32) * self.0[PT_CMD][usize::from(CMD_OF.lit[MAX_LIT])]
     }
 
     #[inline(always)]
-    pub(crate) fn match_cmds_price(&self, m: usize) -> u32 {
+    fn match_cmds_price(&self, m: usize) -> u32 {
         if m <= LEN_TAB {
-            return self.match_price[m];
+            return self.3[m];
         }
         let q = (m - (LEN_TAB - MAX_MATCH_LEN) - 1) / MAX_MATCH_LEN;
-        self.match_price[m - MAX_MATCH_LEN * q]
-            + (q as u32) * self.cmd[usize::from(CMD_OF.match_only[MAX_MATCH_LEN])]
+        self.3[m - MAX_MATCH_LEN * q]
+            + (q as u32) * self.0[PT_CMD][usize::from(CMD_OF.match_only[MAX_MATCH_LEN])]
     }
 
     #[inline(always)]
-    pub(crate) fn token_price(&self, kind: u8, len: usize, run: usize) -> u32 {
+    fn token_price(&self, kind: u8, len: usize, run: usize) -> u32 {
         let cls = class_of(kind);
         if len <= LEN_TAB && run <= RUN_TAB {
-            return self.carry_price[cls][run][len];
+            return self.4[cls][run][len];
         }
         let len_t = len.min(LEN_TAB);
         let run_t = run.min(RUN_TAB);
-        if self.carry_price[cls][run_t][len_t] >= COST_INF {
+        if self.4[cls][run_t][len_t] >= COST_INF {
             return COST_INF;
         }
-        let c = usize::from(self.carry_cmd[cls][run_t][len_t]);
+        let c = usize::from(self.7.3[cls][run_t][len_t]);
         let c_lit = usize::from(codebook::COMMAND_PACK[2 * c]);
         let c_len = usize::from(codebook::COMMAND_PACK[2 * c + 1]) - c_lit;
-        self.cmd[c] + self.lit_cmds_price(run - c_lit) + self.match_cmds_price(len - c_len)
+        self.0[PT_CMD][c] + self.lit_cmds_price(run - c_lit) + self.match_cmds_price(len - c_len)
     }
 
     #[inline(always)]
-    pub(crate) fn run_extra_price(&self, r: usize) -> u32 {
+    fn run_extra_price(&self, r: usize) -> u32 {
         if r <= RUN_TAB {
-            return self.run_extra[r];
+            return self.6[r];
         }
         let q = (r - (MAX_LIT + 1)) / MAX_LIT;
-        self.run_extra[r - MAX_LIT * q] + (q as u32) * self.cmd[usize::from(CMD_OF.lit[MAX_LIT])]
+        self.6[r - MAX_LIT * q] + (q as u32) * self.0[PT_CMD][usize::from(CMD_OF.lit[MAX_LIT])]
     }
 
     #[inline(always)]
-    pub(crate) fn offset_price(&self, kind: u8, dis: u32) -> u32 {
+    fn offset_price(&self, kind: u8, dis: u32) -> u32 {
         let off = (dis - MIN_DIS as u32) as usize;
-        let time = self.merge + if dis > FAR_DIS { self.far } else { 0 };
+        let time = self.1[PT_MERGE] + if dis > FAR_DIS { self.1[PT_FAR] } else { 0 };
         if kind == TK_MO1 {
-            self.o1[off] + self.f1[0] + time
+            self.0[PT_O1][off] + self.1[PT_F1_0] + time
         } else if kind == TK_MO2 {
-            self.o2[0][off & 255] + self.o2[1][off >> 8] + self.f1[1] + self.f2[0] + time
+            self.0[PT_O2L][off & 255]
+                + self.0[PT_O2H][off >> 8]
+                + self.1[PT_F1_1]
+                + self.1[PT_F2_0]
+                + time
         } else {
-            self.o3[0][off & 255]
-                + self.o3[1][(off >> 8) & 255]
-                + self.o3[2][off >> 16]
-                + self.f1[1]
-                + self.f2[1]
+            self.0[PT_O3L][off & 255]
+                + self.0[PT_O3M][(off >> 8) & 255]
+                + self.0[PT_O3H][off >> 16]
+                + self.1[PT_F1_1]
+                + self.1[PT_F2_1]
                 + time
         }
     }
+}
+
+fn byte_prices(c: &StreamCodeData, out: &mut [u32; 256]) {
+    let huf_t = time_price(CYC_HUF);
+    if !c.2 {
+        out.fill(8 * PRICE_UNIT);
+    } else {
+        for (a, slot) in out.iter_mut().enumerate() {
+            let bits = if c.1[a] != 0 {
+                f64::from(c.1[a])
+            } else {
+                UNSEEN_BITS
+            };
+            *slot = (bits * f64::from(PRICE_UNIT)) as u32 + huf_t;
+        }
+    }
+}
+
+fn flag_price(c: &StreamCodeData, flag_cnt: usize) -> u32 {
+    let mut bits = 1.0f64;
+    if c.2 && flag_cnt != 0 {
+        bits = (8.0 * (c.3 as f64) / (flag_cnt as f64)).min(1.0);
+    }
+    (bits * f64::from(PRICE_UNIT)) as u32
 }
 
 pub(crate) const C_CMD: usize = 0;
@@ -552,26 +608,12 @@ pub(crate) const C_F1: usize = 9;
 pub(crate) const C_F2: usize = 10;
 pub(crate) const C_CNT: usize = 11;
 
-#[derive(Clone)]
-pub(crate) struct StreamCode {
-    pub(crate) hist: [u32; 256],
-    pub(crate) len: [u8; 256],
-    pub(crate) huffman: bool,
-    pub(crate) size: usize,
-    pub(crate) cost: f64,
-}
+/// Per-substream Huffman analysis: `(hist, len, huffman, size, cost)`.
+type StreamCodeData = ([u32; 256], [u8; 256], bool, usize, f64);
 
-impl Default for StreamCode {
-    fn default() -> Self {
-        Self {
-            hist: [0; 256],
-            len: [0; 256],
-            huffman: false,
-            size: 0,
-            cost: 0.0,
-        }
-    }
-}
+/// Contiguous `Zeroable` heap storage for a `Streams` instance's fixed tables:
+/// `(token_cnt, code)`.
+type StreamsTables = ([[u32; LEN_TAB + 1]; TK_CNT], [StreamCodeData; C_CNT]);
 
 /// All LZ byte streams for one Entropy block plus their Huffman analysis.
 pub(crate) struct Streams {
@@ -584,8 +626,7 @@ pub(crate) struct Streams {
     pub(crate) f2: Vec<u8>,
     pub(crate) f1_bits: Vec<u8>,
     pub(crate) f2_bits: Vec<u8>,
-    pub(crate) token_cnt: Box<[[u32; LEN_TAB + 1]; TK_CNT]>,
-    pub(crate) code: Box<[StreamCode; C_CNT]>,
+    tables: Box<StreamsTables>,
     pub(crate) sub: bool,
 }
 
@@ -601,8 +642,7 @@ impl Streams {
             f2: Vec::new(),
             f1_bits: Vec::new(),
             f2_bits: Vec::new(),
-            token_cnt: try_zeroed_box()?,
-            code: try_boxed_array(|| Ok(StreamCode::default()))?,
+            tables: try_zeroed_box()?,
             sub: false,
         })
     }
@@ -621,7 +661,7 @@ impl Streams {
         self.f2.clear();
         self.f1_bits.clear();
         self.f2_bits.clear();
-        self.token_cnt.fill([0; LEN_TAB + 1]);
+        self.tables.0.fill([0; LEN_TAB + 1]);
         self.sub = false;
     }
 
@@ -663,10 +703,14 @@ impl Streams {
         text: &[u8],
         block_offset: usize,
         tokens: &[Token],
-        prices: &PriceTable,
+        prices: &PriceTableData,
         start_rep: u32,
     ) -> u32 {
         self.clear();
+        let lit_first = &prices.7.1;
+        let match_first = &prices.7.2;
+        let carry_cmd = &prices.7.3;
+        let token_cnt = &mut self.tables.0;
         let mut rep_now = start_rep;
         let mut v = block_offset;
 
@@ -678,7 +722,7 @@ impl Streams {
                     run -= MAX_LIT;
                 }
                 while run > 0 {
-                    let j = usize::from(prices.lit_first[run]);
+                    let j = usize::from(lit_first[run]);
                     self.cmd.push(CMD_OF.lit[j]);
                     run -= j;
                 }
@@ -693,7 +737,7 @@ impl Streams {
                     rest -= MAX_MATCH_LEN;
                 }
                 while rest > 0 {
-                    let j = usize::from(prices.match_first[rest]);
+                    let j = usize::from(match_first[rest]);
                     self.cmd.push(CMD_OF.match_only[j]);
                     rest -= j;
                 }
@@ -718,7 +762,7 @@ impl Streams {
             let tlen = t.len as usize;
             let len_t = tlen.min(LEN_TAB);
             let run_t = lits.min(RUN_TAB);
-            let c = usize::from(prices.carry_cmd[class_of(t.kind)][run_t][len_t]);
+            let c = usize::from(carry_cmd[class_of(t.kind)][run_t][len_t]);
             let c_lit = usize::from(codebook::COMMAND_PACK[2 * c]);
             let c_len = usize::from(codebook::COMMAND_PACK[2 * c + 1]) - c_lit;
             put_lit_cmds!(lits - c_lit);
@@ -751,7 +795,7 @@ impl Streams {
             }
 
             put_match_cmds!(tlen - c_len);
-            self.token_cnt[usize::from(t.kind)][len_t] += 1;
+            token_cnt[usize::from(t.kind)][len_t] += 1;
             v += tlen;
         }
         rep_now
@@ -785,23 +829,23 @@ impl Streams {
                     cost = coded_cost;
                 }
             }
-            self.code[id] = StreamCode {
-                hist,
-                len,
-                huffman: huffman_on,
-                size,
-                cost,
-            };
+            let entry = &mut self.tables.1[id];
+            entry.0.copy_from_slice(&hist);
+            entry.1.copy_from_slice(&len);
+            entry.2 = huffman_on;
+            entry.3 = size;
+            entry.4 = cost;
         }
 
-        self.sub = self.code[C_LIT_SUB].cost < self.code[C_LIT].cost;
+        self.sub = self.tables.1[C_LIT_SUB].4 < self.tables.1[C_LIT].4;
     }
 
     pub(crate) fn block_bytes(&self, stride_cnt: usize) -> usize {
+        let code = &self.tables.1;
         let mut size = BLOCK_HEADER_SIZE + stride_cnt;
         for s in 0..STREAMS {
-            let c = &self.code[self.code_id_of(s)];
-            size += c.size + if c.huffman { CODED_SIZE_BYTES } else { 0 };
+            let c = &code[self.code_id_of(s)];
+            size += c.3 + if c.2 { CODED_SIZE_BYTES } else { 0 };
         }
         size
     }
@@ -824,11 +868,12 @@ impl Streams {
             return Ok(false);
         }
 
+        let code = &self.tables.1;
         buf.clear();
         buf.reserve(size + 16);
         let mut coded = 0u16;
         for s in 0..STREAMS {
-            if self.code[self.code_id_of(s)].huffman {
+            if code[self.code_id_of(s)].2 {
                 coded |= 1u16 << s;
             }
         }
@@ -852,18 +897,18 @@ impl Streams {
         buf.extend_from_slice(&coded.to_le_bytes());
         buf.extend_from_slice(strides);
         for s in 0..STREAMS {
-            let c = &self.code[self.code_id_of(s)];
-            if c.huffman {
-                let b = (c.size as u32).to_le_bytes();
+            let c = &code[self.code_id_of(s)];
+            if c.2 {
+                let b = (c.3 as u32).to_le_bytes();
                 buf.extend_from_slice(&b[..3]);
             }
         }
         for s in 0..STREAMS {
             let id = self.code_id_of(s);
             let data = self.coded_slice(id);
-            let c = &self.code[id];
-            if c.huffman {
-                huffman::encode_with_lengths(data, &c.len, buf);
+            let c = &code[id];
+            if c.2 {
+                huffman::encode_with_lengths(data, &c.1, buf);
             } else {
                 buf.extend_from_slice(data);
             }
